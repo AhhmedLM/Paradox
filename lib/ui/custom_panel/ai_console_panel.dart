@@ -1,14 +1,10 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme/paradox_theme.dart';
 import '../../state/studio_controller.dart';
 
-/// Built-in AI Automation Console inside Region 3 («مخصص»).
-///
-/// Manages the local HTTP + MCP (JSON-RPC 2.0) server for external AI agents,
-/// provides one-tap AI scene macros, lets users run raw JSON command batches,
-/// and shows a live audit log of every human & AI action.
+/// Monochrome AI Automation Console inside Region 3 («مخصص»).
 class AiConsolePanel extends StatefulWidget {
   const AiConsolePanel({
     super.key,
@@ -36,7 +32,7 @@ class _AiConsolePanelState extends State<AiConsolePanel> {
       text: '''{
   "type": "add_layer",
   "params": {
-    "name": "بلورة AI",
+    "name": "عنصر AI",
     "proceduralPreset": "floating_crystal",
     "x": 140,
     "y": -60,
@@ -64,7 +60,7 @@ class _AiConsolePanelState extends State<AiConsolePanel> {
 
   void _copyText(String value, String label) {
     Clipboard.setData(ClipboardData(text: value));
-    _studio.setStatusMessage('تم نسخ $label إلى الحافظة.');
+    _studio.setStatusMessage('تم نسخ $label');
   }
 
   @override
@@ -75,17 +71,13 @@ class _AiConsolePanelState extends State<AiConsolePanel> {
     return ListView(
       padding: const EdgeInsets.all(8),
       children: [
-        // Local MCP / HTTP AI Server Card
+        // Local MCP / HTTP Server Card
         Container(
-          padding: const EdgeInsets.all(8),
+          padding: const EdgeInsets.all(9),
           decoration: BoxDecoration(
             color: ParadoxColors.bgDeep,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: running
-                  ? ParadoxColors.accentEmerald.withValues(alpha: 0.5)
-                  : ParadoxColors.borderSubtle,
-            ),
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: ParadoxColors.borderSubtle),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -93,8 +85,8 @@ class _AiConsolePanelState extends State<AiConsolePanel> {
               Row(
                 children: [
                   Container(
-                    width: 8,
-                    height: 8,
+                    width: 7,
+                    height: 7,
                     decoration: BoxDecoration(
                       color: running
                           ? ParadoxColors.accentEmerald
@@ -115,7 +107,7 @@ class _AiConsolePanelState extends State<AiConsolePanel> {
                     ),
                   ),
                   Transform.scale(
-                    scale: 0.78,
+                    scale: 0.76,
                     child: Switch(
                       value: running,
                       onChanged: (v) async {
@@ -135,16 +127,16 @@ class _AiConsolePanelState extends State<AiConsolePanel> {
                   textDirection: TextDirection.ltr,
                   style: const TextStyle(
                     fontSize: 10.5,
-                    color: ParadoxColors.accentCyan,
+                    color: ParadoxColors.textSecondary,
                     fontFamily: 'monospace',
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 3),
                 Text(
-                  'الطلبات المنفذة: ${server.requestCount} • الإصدار v${_studio.commandEngine.stateVersion}',
+                  'الطلبات: ${server.requestCount} • v${_studio.commandEngine.stateVersion}',
                   style: const TextStyle(
                     fontSize: 10,
-                    color: ParadoxColors.textSecondary,
+                    color: ParadoxColors.textMuted,
                     letterSpacing: 0,
                   ),
                 ),
@@ -164,19 +156,17 @@ class _AiConsolePanelState extends State<AiConsolePanel> {
               Row(
                 children: [
                   Expanded(
-                    child: _smallBtn(
+                    child: _flatBtn(
                       icon: Icons.link_rounded,
                       label: 'نسخ MCP',
-                      color: ParadoxColors.accentPurple,
-                      onTap: () => _copyText(server.mcpEndpoint, 'رابط خادم MCP'),
+                      onTap: () => _copyText(server.mcpEndpoint, 'رابط MCP'),
                     ),
                   ),
-                  const SizedBox(width: 5),
+                  const SizedBox(width: 6),
                   Expanded(
-                    child: _smallBtn(
+                    child: _flatBtn(
                       icon: Icons.data_object_rounded,
                       label: 'نسخ JSON',
-                      color: ParadoxColors.accentCyan,
                       onTap: () => _copyText(
                         _studio.project.toPrettyJson(),
                         'حالة المشروع JSON',
@@ -190,6 +180,8 @@ class _AiConsolePanelState extends State<AiConsolePanel> {
                   const Expanded(
                     child: Text(
                       'اتصال Wi-Fi من جهاز خارجي (0.0.0.0)',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 10,
                         color: ParadoxColors.textMuted,
@@ -198,7 +190,7 @@ class _AiConsolePanelState extends State<AiConsolePanel> {
                     ),
                   ),
                   Transform.scale(
-                    scale: 0.72,
+                    scale: 0.70,
                     child: Switch(
                       value: _allowLan,
                       onChanged: (v) async {
@@ -218,11 +210,11 @@ class _AiConsolePanelState extends State<AiConsolePanel> {
 
         // Quick AI Macros
         const Text(
-          'أتمتة AI سريعة للمشهد',
+          'أتمتة سريعة للمشهد',
           style: TextStyle(
             fontSize: 10.5,
             fontWeight: FontWeight.w600,
-            color: ParadoxColors.textSecondary,
+            color: ParadoxColors.textMuted,
             letterSpacing: 0,
           ),
         ),
@@ -233,7 +225,6 @@ class _AiConsolePanelState extends State<AiConsolePanel> {
           children: [
             _macroChip(
               label: 'توزيع عمق بارالاكس 2.5D',
-              icon: Icons.view_in_ar_rounded,
               onTap: () => _studio.dispatch(
                 'apply_parallax_preset',
                 const {},
@@ -242,7 +233,6 @@ class _AiConsolePanelState extends State<AiConsolePanel> {
             ),
             _macroChip(
               label: 'مسار 8 سلس للطبقة',
-              icon: Icons.all_inclusive_rounded,
               onTap: () {
                 final id = _studio.selectedLayerId;
                 if (id == null) return;
@@ -254,28 +244,20 @@ class _AiConsolePanelState extends State<AiConsolePanel> {
               },
             ),
             _macroChip(
-              label: 'بناء عنصر متحرك بالذكاء',
-              icon: Icons.auto_awesome_rounded,
+              label: 'إضافة عنصر بالذكاء',
               onTap: () {
                 _studio.dispatch(
-                  'batch',
+                  'add_layer',
                   {
-                    'label': 'توليد حلقات نيون متحركة 2.5D',
-                    'commands': [
-                      {
-                        'type': 'add_layer',
-                        'params': {
-                          'id': 'ai_rings_${DateTime.now().millisecondsSinceEpoch % 1000}',
-                          'name': 'حلقات AI المضيئة',
-                          'proceduralPreset': 'neon_rings',
-                          'x': -120,
-                          'y': -50,
-                          'z': 130,
-                          'width': 190,
-                          'height': 190,
-                        },
-                      },
-                    ],
+                    'id':
+                        'ai_item_${DateTime.now().millisecondsSinceEpoch % 1000}',
+                    'name': 'عنصر AI',
+                    'proceduralPreset': 'neon_rings',
+                    'x': -100,
+                    'y': -40,
+                    'z': 120,
+                    'width': 180,
+                    'height': 180,
                   },
                   source: 'ai_console',
                 );
@@ -285,13 +267,12 @@ class _AiConsolePanelState extends State<AiConsolePanel> {
         ),
         const SizedBox(height: 8),
 
-        // Raw JSON Command Runner
         const Text(
-          'تنفيذ أمر أو حزمة أوامر JSON',
+          'تنفيذ أمر أو حزمة JSON',
           style: TextStyle(
             fontSize: 10.5,
             fontWeight: FontWeight.w600,
-            color: ParadoxColors.textSecondary,
+            color: ParadoxColors.textMuted,
             letterSpacing: 0,
           ),
         ),
@@ -300,7 +281,7 @@ class _AiConsolePanelState extends State<AiConsolePanel> {
           textDirection: TextDirection.ltr,
           child: TextField(
             controller: _scriptController,
-            maxLines: 5,
+            maxLines: 4,
             style: const TextStyle(
               fontSize: 10.5,
               fontFamily: 'monospace',
@@ -312,23 +293,16 @@ class _AiConsolePanelState extends State<AiConsolePanel> {
           ),
         ),
         const SizedBox(height: 6),
-        Row(
-          children: [
-            Expanded(
-              child: FilledButton.icon(
-                onPressed: _runJsonCommand,
-                style: FilledButton.styleFrom(
-                  backgroundColor: ParadoxColors.accentPurple,
-                  padding: const EdgeInsets.symmetric(vertical: 7),
-                ),
-                icon: const Icon(Icons.play_arrow_rounded, size: 15),
-                label: const Text(
-                  'تنفيذ أمر AI',
-                  style: TextStyle(fontSize: 11, letterSpacing: 0),
-                ),
-              ),
-            ),
-          ],
+        FilledButton.icon(
+          onPressed: _runJsonCommand,
+          style: FilledButton.styleFrom(
+            padding: const EdgeInsets.symmetric(vertical: 7),
+          ),
+          icon: const Icon(Icons.play_arrow_rounded, size: 15),
+          label: const Text(
+            'تنفيذ أمر AI',
+            style: TextStyle(fontSize: 11, letterSpacing: 0),
+          ),
         ),
         if (_lastOutput != null)
           Padding(
@@ -345,14 +319,13 @@ class _AiConsolePanelState extends State<AiConsolePanel> {
             ),
           ),
 
-        // Recent Command Audit Log
         const SizedBox(height: 10),
         const Text(
-          'سجل الأوامر (البشري + AI)',
+          'سجل الأوامر',
           style: TextStyle(
             fontSize: 10.5,
             fontWeight: FontWeight.w600,
-            color: ParadoxColors.textSecondary,
+            color: ParadoxColors.textMuted,
             letterSpacing: 0,
           ),
         ),
@@ -371,15 +344,15 @@ class _AiConsolePanelState extends State<AiConsolePanel> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                   decoration: BoxDecoration(
-                    color: _sourceColor(entry.source).withValues(alpha: 0.2),
+                    color: ParadoxColors.bgInteractive,
                     borderRadius: BorderRadius.circular(4),
                   ),
                   child: Text(
                     entry.source,
-                    style: TextStyle(
+                    style: const TextStyle(
                       fontSize: 9,
-                      fontWeight: FontWeight.w700,
-                      color: _sourceColor(entry.source),
+                      fontWeight: FontWeight.w600,
+                      color: ParadoxColors.textSecondary,
                     ),
                   ),
                 ),
@@ -405,41 +378,30 @@ class _AiConsolePanelState extends State<AiConsolePanel> {
     );
   }
 
-  Color _sourceColor(String src) {
-    return switch (src) {
-      'mcp' || 'http' || 'ai_console' => ParadoxColors.accentPurple,
-      'stylus' => ParadoxColors.accentCyan,
-      _ => ParadoxColors.accentBlue,
-    };
-  }
-
-  Widget _smallBtn({
+  Widget _flatBtn({
     required IconData icon,
     required String label,
-    required Color color,
     required VoidCallback onTap,
   }) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
+      borderRadius: BorderRadius.circular(7),
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 5),
         decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.14),
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: color.withValues(alpha: 0.4)),
+          color: ParadoxColors.bgInteractive,
+          borderRadius: BorderRadius.circular(7),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 13, color: color),
+            Icon(icon, size: 13, color: ParadoxColors.textPrimary),
             const SizedBox(width: 4),
             Text(
               label,
-              style: TextStyle(
+              style: const TextStyle(
                 fontSize: 10.5,
-                fontWeight: FontWeight.w600,
-                color: color,
+                color: ParadoxColors.textPrimary,
                 letterSpacing: 0,
               ),
             ),
@@ -451,35 +413,25 @@ class _AiConsolePanelState extends State<AiConsolePanel> {
 
   Widget _macroChip({
     required String label,
-    required IconData icon,
     required VoidCallback onTap,
   }) {
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(7),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
         decoration: BoxDecoration(
           color: ParadoxColors.bgElevated,
           borderRadius: BorderRadius.circular(7),
-          border: Border.all(
-            color: ParadoxColors.accentPurple.withValues(alpha: 0.4),
-          ),
+          border: Border.all(color: ParadoxColors.borderSubtle),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 13, color: ParadoxColors.accentPurple),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              style: const TextStyle(
-                fontSize: 10.5,
-                color: ParadoxColors.textPrimary,
-                letterSpacing: 0,
-              ),
-            ),
-          ],
+        child: Text(
+          label,
+          style: const TextStyle(
+            fontSize: 10.5,
+            color: ParadoxColors.textPrimary,
+            letterSpacing: 0,
+          ),
         ),
       ),
     );

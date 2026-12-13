@@ -10,8 +10,7 @@ import '../../state/studio_controller.dart';
 import '../../state/stylus_controller.dart';
 import '../common/numeric_scrub_field.dart';
 
-/// Context-sensitive 2.5D Layer, Camera, and Audio Clip Properties Inspector
-/// hosted inside Region 3 («مخصص»).
+/// Monochrome 2.5D Layer, Camera, and Audio Clip Properties Inspector inside «مخصص».
 class PropertiesInspector extends StatelessWidget {
   const PropertiesInspector({
     super.key,
@@ -66,18 +65,9 @@ class PropertiesInspector extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(8),
       children: [
-        // Layer header + quick actions
+        // Layer header + actions
         Row(
           children: [
-            Container(
-              width: 10,
-              height: 10,
-              decoration: BoxDecoration(
-                color: Color(layer.accentColorValue),
-                shape: BoxShape.circle,
-              ),
-            ),
-            const SizedBox(width: 6),
             Expanded(
               child: Text(
                 layer.name,
@@ -92,7 +82,7 @@ class PropertiesInspector extends StatelessWidget {
               ),
             ),
             _smallIconBtn(
-              icon: Icons.copy_rounded,
+              icon: Icons.copy_outlined,
               tooltip: 'تكرار الطبقة',
               onTap: () => controller.dispatch('duplicate_layer', {
                 'layerId': layer.id,
@@ -111,26 +101,18 @@ class PropertiesInspector extends StatelessWidget {
         ),
         const SizedBox(height: 8),
 
-        // Z-Depth prominent slider (Core 2.5D feature)
+        // Z-Depth calm monochrome card
         Container(
-          padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
+          padding: const EdgeInsets.fromLTRB(9, 7, 9, 4),
           decoration: BoxDecoration(
             color: ParadoxColors.bgDeep,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: ParadoxColors.accentCyan.withValues(alpha: 0.35),
-            ),
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: ParadoxColors.borderSubtle),
           ),
           child: Column(
             children: [
               Row(
                 children: [
-                  const Icon(
-                    Icons.layers_rounded,
-                    size: 13,
-                    color: ParadoxColors.accentCyan,
-                  ),
-                  const SizedBox(width: 5),
                   const Expanded(
                     child: Text(
                       'العمق شبه ثلاثي الأبعاد (Z)',
@@ -149,8 +131,8 @@ class PropertiesInspector extends StatelessWidget {
                     textDirection: TextDirection.ltr,
                     style: const TextStyle(
                       fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: ParadoxColors.accentCyan,
+                      fontWeight: FontWeight.w600,
+                      color: ParadoxColors.textPrimary,
                       fontFeatures: [FontFeature.tabularFigures()],
                     ),
                   ),
@@ -160,7 +142,6 @@ class PropertiesInspector extends StatelessWidget {
                 value: t.z.clamp(-600.0, 400.0),
                 min: -600.0,
                 max: 400.0,
-                activeColor: ParadoxColors.accentCyan,
                 onChanged: (v) => controller.setLayerPropertyValue(
                   layer.id,
                   AnimProperty.z,
@@ -185,7 +166,6 @@ class PropertiesInspector extends StatelessWidget {
               child: NumericScrubField(
                 label: 'X',
                 value: t.x,
-                accentColor: ParadoxColors.accentRose,
                 hasKeyframe: _hasKeyframeNear(layer, AnimProperty.x),
                 onKeyframeTap: () => _toggleLayerKey(layer, AnimProperty.x, t.x),
                 onChanged: (v) => controller.setLayerPropertyValue(
@@ -201,7 +181,6 @@ class PropertiesInspector extends StatelessWidget {
               child: NumericScrubField(
                 label: 'Y',
                 value: t.y,
-                accentColor: ParadoxColors.accentEmerald,
                 hasKeyframe: _hasKeyframeNear(layer, AnimProperty.y),
                 onKeyframeTap: () => _toggleLayerKey(layer, AnimProperty.y, t.y),
                 onChanged: (v) => controller.setLayerPropertyValue(
@@ -227,7 +206,6 @@ class PropertiesInspector extends StatelessWidget {
                 max: 6.0,
                 step: 0.01,
                 decimals: 2,
-                accentColor: ParadoxColors.accentBlue,
                 hasKeyframe: _hasKeyframeNear(layer, AnimProperty.scaleX),
                 onKeyframeTap: () =>
                     _toggleLayerKey(layer, AnimProperty.scaleX, t.scaleX),
@@ -248,7 +226,6 @@ class PropertiesInspector extends StatelessWidget {
                 max: 6.0,
                 step: 0.01,
                 decimals: 2,
-                accentColor: ParadoxColors.accentBlue,
                 hasKeyframe: _hasKeyframeNear(layer, AnimProperty.scaleY),
                 onKeyframeTap: () =>
                     _toggleLayerKey(layer, AnimProperty.scaleY, t.scaleY),
@@ -264,7 +241,7 @@ class PropertiesInspector extends StatelessWidget {
         ),
         const SizedBox(height: 6),
 
-        // 3D Rotations X / Y / Z
+        // 3D Rotations X / Y
         Row(
           children: [
             Expanded(
@@ -275,7 +252,6 @@ class PropertiesInspector extends StatelessWidget {
                 max: 180,
                 step: 0.6,
                 suffix: '°',
-                accentColor: ParadoxColors.accentPurple,
                 hasKeyframe: _hasKeyframeNear(layer, AnimProperty.rotX),
                 onKeyframeTap: () =>
                     _toggleLayerKey(layer, AnimProperty.rotX, t.rotXDeg),
@@ -296,7 +272,6 @@ class PropertiesInspector extends StatelessWidget {
                 max: 180,
                 step: 0.6,
                 suffix: '°',
-                accentColor: ParadoxColors.accentPurple,
                 hasKeyframe: _hasKeyframeNear(layer, AnimProperty.rotY),
                 onKeyframeTap: () =>
                     _toggleLayerKey(layer, AnimProperty.rotY, t.rotYDeg),
@@ -321,7 +296,6 @@ class PropertiesInspector extends StatelessWidget {
                 max: 720,
                 step: 0.8,
                 suffix: '°',
-                accentColor: ParadoxColors.accentAmber,
                 hasKeyframe: _hasKeyframeNear(layer, AnimProperty.rotZ),
                 onKeyframeTap: () =>
                     _toggleLayerKey(layer, AnimProperty.rotZ, t.rotZDeg),
@@ -343,7 +317,6 @@ class PropertiesInspector extends StatelessWidget {
                 step: 1.0,
                 decimals: 0,
                 suffix: '%',
-                accentColor: ParadoxColors.textSecondary,
                 hasKeyframe: _hasKeyframeNear(layer, AnimProperty.opacity),
                 onKeyframeTap: () =>
                     _toggleLayerKey(layer, AnimProperty.opacity, t.opacity),
@@ -361,7 +334,7 @@ class PropertiesInspector extends StatelessWidget {
 
         // Parent-Child Hierarchy picker
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
           decoration: BoxDecoration(
             color: ParadoxColors.bgDeep,
             borderRadius: BorderRadius.circular(8),
@@ -370,9 +343,9 @@ class PropertiesInspector extends StatelessWidget {
           child: Row(
             children: [
               const Icon(
-                Icons.account_tree_rounded,
+                Icons.account_tree_outlined,
                 size: 14,
-                color: ParadoxColors.accentAmber,
+                color: ParadoxColors.textSecondary,
               ),
               const SizedBox(width: 6),
               const Text(
@@ -423,13 +396,11 @@ class PropertiesInspector extends StatelessWidget {
 
         // Motion Path quick controls
         Container(
-          padding: const EdgeInsets.all(8),
+          padding: const EdgeInsets.all(9),
           decoration: BoxDecoration(
             color: ParadoxColors.bgDeep,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: ParadoxColors.accentPurple.withValues(alpha: 0.35),
-            ),
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: ParadoxColors.borderSubtle),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -438,8 +409,8 @@ class PropertiesInspector extends StatelessWidget {
                 children: [
                   const Icon(
                     Icons.gesture_rounded,
-                    size: 14,
-                    color: ParadoxColors.accentPurple,
+                    size: 13,
+                    color: ParadoxColors.textSecondary,
                   ),
                   const SizedBox(width: 5),
                   Expanded(
@@ -457,8 +428,8 @@ class PropertiesInspector extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  if (layer.motionPath.isNotEmpty)
+                  if (layer.motionPath.isNotEmpty) ...[
+                    const SizedBox(width: 6),
                     InkWell(
                       onTap: () => controller.dispatch('clear_motion_path', {
                         'layerId': layer.id,
@@ -466,42 +437,35 @@ class PropertiesInspector extends StatelessWidget {
                       child: const Text(
                         'مسح',
                         style: TextStyle(
-                          fontSize: 11,
+                          fontSize: 10.5,
                           color: ParadoxColors.accentRose,
                           letterSpacing: 0,
                         ),
                       ),
                     ),
+                  ],
                 ],
               ),
               const SizedBox(height: 6),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () =>
-                          controller.stylus.setTool(StylusTool.drawPath),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        foregroundColor: ParadoxColors.accentPurple,
-                        side: BorderSide(
-                          color: ParadoxColors.accentPurple.withValues(alpha: 0.5),
-                        ),
-                      ),
-                      icon: const Icon(Icons.draw_rounded, size: 14),
-                      label: const Text(
-                        'ارسم المسار بالقلم',
-                        style: TextStyle(fontSize: 11, letterSpacing: 0),
-                      ),
-                    ),
-                  ),
-                ],
+              OutlinedButton.icon(
+                onPressed: () =>
+                    controller.stylus.setTool(StylusTool.drawPath),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                ),
+                icon: const Icon(Icons.draw_outlined, size: 14),
+                label: const Text(
+                  'ارسم المسار بالقلم',
+                  style: TextStyle(fontSize: 11, letterSpacing: 0),
+                ),
               ),
               Row(
                 children: [
                   const Expanded(
                     child: Text(
-                      'توجيه الطبقة تلقائياً مع اتجاه المنحنى',
+                      'توجيه الطبقة مع اتجاه المنحنى',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 10.5,
                         color: ParadoxColors.textSecondary,
@@ -510,7 +474,7 @@ class PropertiesInspector extends StatelessWidget {
                     ),
                   ),
                   Transform.scale(
-                    scale: 0.78,
+                    scale: 0.76,
                     child: Switch(
                       value: layer.orientToPath,
                       onChanged: (v) => controller.dispatch('update_layer', {
@@ -553,20 +517,14 @@ class PropertiesInspector extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(8),
       children: [
-        const Row(
-          children: [
-            Icon(Icons.videocam_rounded, size: 15, color: ParadoxColors.accentAmber),
-            SizedBox(width: 6),
-            Text(
-              'خصائص الكاميرا 2.5D',
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: ParadoxColors.textPrimary,
-                letterSpacing: 0,
-              ),
-            ),
-          ],
+        const Text(
+          'خصائص الكاميرا 2.5D',
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: ParadoxColors.textPrimary,
+            letterSpacing: 0,
+          ),
         ),
         const SizedBox(height: 8),
         Row(
@@ -575,7 +533,6 @@ class PropertiesInspector extends StatelessWidget {
               child: NumericScrubField(
                 label: 'X',
                 value: cam.x,
-                accentColor: ParadoxColors.accentAmber,
                 onChanged: (v) => setCam(CameraProperty.x, v),
               ),
             ),
@@ -584,7 +541,6 @@ class PropertiesInspector extends StatelessWidget {
               child: NumericScrubField(
                 label: 'Y',
                 value: cam.y,
-                accentColor: ParadoxColors.accentAmber,
                 onChanged: (v) => setCam(CameraProperty.y, v),
               ),
             ),
@@ -599,7 +555,6 @@ class PropertiesInspector extends StatelessWidget {
                 value: cam.z,
                 min: -500,
                 max: 500,
-                accentColor: ParadoxColors.accentCyan,
                 onChanged: (v) => setCam(CameraProperty.z, v),
               ),
             ),
@@ -612,7 +567,6 @@ class PropertiesInspector extends StatelessWidget {
                 max: 3.5,
                 step: 0.02,
                 decimals: 2,
-                accentColor: ParadoxColors.accentBlue,
                 onChanged: (v) => setCam(CameraProperty.zoom, v),
               ),
             ),
@@ -620,13 +574,12 @@ class PropertiesInspector extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         NumericScrubField(
-          label: 'البعد البؤري (قوة المنظور 2.5D)',
+          label: 'البعد البؤري (المنظور)',
           value: cam.focalLength,
           min: 350,
           max: 2400,
           step: 8,
           decimals: 0,
-          accentColor: ParadoxColors.accentPurple,
           onChanged: (v) => setCam(CameraProperty.focalLength, v),
         ),
         const SizedBox(height: 6),
@@ -640,7 +593,6 @@ class PropertiesInspector extends StatelessWidget {
                 max: 35,
                 step: 0.25,
                 suffix: '°',
-                accentColor: ParadoxColors.accentPurple,
                 onChanged: (v) => setCam(CameraProperty.rotX, v),
               ),
             ),
@@ -653,22 +605,17 @@ class PropertiesInspector extends StatelessWidget {
                 max: 35,
                 step: 0.25,
                 suffix: '°',
-                accentColor: ParadoxColors.accentPurple,
                 onChanged: (v) => setCam(CameraProperty.rotY, v),
               ),
             ),
           ],
         ),
         const SizedBox(height: 10),
-        FilledButton.icon(
+        OutlinedButton.icon(
           onPressed: () => controller.dispatch('apply_parallax_preset', const {}),
-          style: FilledButton.styleFrom(
-            backgroundColor: ParadoxColors.accentAmber.withValues(alpha: 0.2),
-            foregroundColor: ParadoxColors.accentAmber,
-          ),
-          icon: const Icon(Icons.auto_fix_high_rounded, size: 15),
+          icon: const Icon(Icons.auto_fix_high_outlined, size: 15),
           label: const Text(
-            'توليد حركة بارالاكس سينمائية تلقائية',
+            'توليد حركة بارالاكس سينمائية',
             style: TextStyle(fontSize: 11, letterSpacing: 0),
           ),
         ),
@@ -695,8 +642,6 @@ class PropertiesInspector extends StatelessWidget {
       children: [
         Row(
           children: [
-            const Icon(Icons.graphic_eq_rounded, size: 15, color: ParadoxColors.accentCyan),
-            const SizedBox(width: 6),
             Expanded(
               child: Text(
                 track.name,
@@ -719,14 +664,13 @@ class PropertiesInspector extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         NumericScrubField(
-          label: 'مستوى صوت المسار',
+          label: 'مستوى الصوت',
           value: track.volume * 100,
           min: 0,
           max: 150,
           step: 1,
           decimals: 0,
           suffix: '%',
-          accentColor: ParadoxColors.accentCyan,
           onChanged: (v) => controller.dispatch(
             'update_audio_track',
             {'trackId': track.id, 'volume': v / 100.0},
@@ -736,11 +680,11 @@ class PropertiesInspector extends StatelessWidget {
         if (selectedClip != null) ...[
           const SizedBox(height: 10),
           Text(
-            'المقطع المحدد: ${selectedClip.name}',
+            'المقطع: ${selectedClip.name}',
             style: const TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w600,
-              color: ParadoxColors.accentCyan,
+              color: ParadoxColors.textSecondary,
               letterSpacing: 0,
             ),
           ),
@@ -756,7 +700,6 @@ class PropertiesInspector extends StatelessWidget {
                   step: 0.05,
                   decimals: 2,
                   suffix: 'ث',
-                  accentColor: ParadoxColors.accentCyan,
                   onChanged: (v) => controller.dispatch(
                     'update_audio_clip',
                     {
@@ -778,7 +721,6 @@ class PropertiesInspector extends StatelessWidget {
                   step: 0.05,
                   decimals: 2,
                   suffix: 'ث',
-                  accentColor: ParadoxColors.accentCyan,
                   onChanged: (v) => controller.dispatch(
                     'update_audio_clip',
                     {
@@ -804,7 +746,6 @@ class PropertiesInspector extends StatelessWidget {
                   step: 0.05,
                   decimals: 2,
                   suffix: 'ث',
-                  accentColor: ParadoxColors.accentPurple,
                   onChanged: (v) => controller.dispatch(
                     'update_audio_clip',
                     {
@@ -826,7 +767,6 @@ class PropertiesInspector extends StatelessWidget {
                   step: 0.05,
                   decimals: 2,
                   suffix: 'ث',
-                  accentColor: ParadoxColors.accentPurple,
                   onChanged: (v) => controller.dispatch(
                     'update_audio_clip',
                     {
@@ -852,7 +792,7 @@ class PropertiesInspector extends StatelessWidget {
                 color: ParadoxColors.accentRose.withValues(alpha: 0.45),
               ),
             ),
-            icon: const Icon(Icons.delete_rounded, size: 14),
+            icon: const Icon(Icons.delete_outline_rounded, size: 14),
             label: const Text(
               'حذف المقطع الصوتي',
               style: TextStyle(fontSize: 11, letterSpacing: 0),
@@ -896,13 +836,13 @@ class PropertiesInspector extends StatelessWidget {
       message: tooltip,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(5),
+        borderRadius: BorderRadius.circular(6),
         child: Container(
           width: 26,
           height: 26,
           decoration: BoxDecoration(
             color: ParadoxColors.bgInteractive,
-            borderRadius: BorderRadius.circular(5),
+            borderRadius: BorderRadius.circular(6),
           ),
           child: Icon(icon, size: 14, color: color),
         ),

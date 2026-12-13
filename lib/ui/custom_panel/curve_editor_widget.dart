@@ -5,10 +5,7 @@ import '../../core/math/bezier_curve.dart';
 import '../../core/models/keyframe.dart';
 import '../../state/studio_controller.dart';
 
-/// Interactive Cubic Bézier Smooth Curve Editor inside Region 3 («مخصص»).
-///
-/// Lets the artist shape easing tangents directly with S-Pen or choose smooth
-/// curve presets and procedural 2.5D motion path generators.
+/// Clean zero-glow Cubic Bézier Smooth Curve Editor inside Region 3 («مخصص»).
 class CurveEditorWidget extends StatefulWidget {
   const CurveEditorWidget({
     super.key,
@@ -22,7 +19,7 @@ class CurveEditorWidget extends StatefulWidget {
 }
 
 class _CurveEditorWidgetState extends State<CurveEditorWidget> {
-  int _draggingHandle = 0; // 0=none, 1=P1, 2=P2
+  int _draggingHandle = 0;
 
   StudioController get _studio => widget.controller;
 
@@ -36,15 +33,9 @@ class _CurveEditorWidgetState extends State<CurveEditorWidget> {
       children: [
         Row(
           children: [
-            const Icon(
-              Icons.show_chart_rounded,
-              size: 14,
-              color: ParadoxColors.accentPurple,
-            ),
-            const SizedBox(width: 6),
             const Expanded(
               child: Text(
-                'محرر المنحنى السلس (Cubic Bézier)',
+                'منحنى التسارع (Cubic Bézier)',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -68,7 +59,6 @@ class _CurveEditorWidgetState extends State<CurveEditorWidget> {
         ),
         const SizedBox(height: 6),
 
-        // Property selector when layer doesn't exclusively use motionPath
         if (layer != null && layer.motionPath.isEmpty)
           SizedBox(
             height: 26,
@@ -78,24 +68,35 @@ class _CurveEditorWidgetState extends State<CurveEditorWidget> {
                 for (final prop in AnimProperty.values)
                   Padding(
                     padding: const EdgeInsets.only(left: 4),
-                    child: ChoiceChip(
-                      label: Text(
-                        prop.labelAr,
-                        style: const TextStyle(fontSize: 10, letterSpacing: 0),
+                    child: InkWell(
+                      onTap: () => _studio.setSelectedCurveProperty(prop),
+                      borderRadius: BorderRadius.circular(6),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _studio.selectedCurveProperty == prop
+                              ? ParadoxColors.bgHover
+                              : ParadoxColors.bgDeep,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: _studio.selectedCurveProperty == prop
+                                ? ParadoxColors.borderStrong
+                                : ParadoxColors.borderSubtle,
+                          ),
+                        ),
+                        child: Text(
+                          prop.labelAr,
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: _studio.selectedCurveProperty == prop
+                                ? ParadoxColors.textPrimary
+                                : ParadoxColors.textSecondary,
+                          ),
+                        ),
                       ),
-                      selected: _studio.selectedCurveProperty == prop,
-                      visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
-                      labelPadding: const EdgeInsets.symmetric(horizontal: 6),
-                      backgroundColor: ParadoxColors.bgDeep,
-                      selectedColor:
-                          ParadoxColors.accentPurple.withValues(alpha: 0.25),
-                      side: BorderSide(
-                        color: _studio.selectedCurveProperty == prop
-                            ? ParadoxColors.accentPurple
-                            : ParadoxColors.borderSubtle,
-                      ),
-                      onSelected: (_) => _studio.setSelectedCurveProperty(prop),
                     ),
                   ),
               ],
@@ -104,76 +105,78 @@ class _CurveEditorWidgetState extends State<CurveEditorWidget> {
 
         const SizedBox(height: 6),
 
-        // Interactive Cubic Bézier Curve Canvas
-        Container(
-          height: 150,
-          decoration: BoxDecoration(
-            color: ParadoxColors.bgDeep,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: ParadoxColors.borderSubtle),
-          ),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final size = constraints.biggest;
-              const pad = 22.0;
-              final plot = Rect.fromLTWH(
-                pad,
-                pad,
-                size.width - pad * 2,
-                size.height - pad * 2,
-              );
+        // Flat zero-glow Cubic Bézier canvas
+        RepaintBoundary(
+          child: Container(
+            height: 146,
+            decoration: BoxDecoration(
+              color: ParadoxColors.bgBlack,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: ParadoxColors.borderSubtle),
+            ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final size = constraints.biggest;
+                const pad = 20.0;
+                final plot = Rect.fromLTWH(
+                  pad,
+                  pad,
+                  size.width - pad * 2,
+                  size.height - pad * 2,
+                );
 
-              Offset toCanvas(double nx, double ny) => Offset(
-                    plot.left + nx * plot.width,
-                    plot.bottom - ny * plot.height,
-                  );
+                Offset toCanvas(double nx, double ny) => Offset(
+                      plot.left + nx * plot.width,
+                      plot.bottom - ny * plot.height,
+                    );
 
-              ({double x, double y}) fromCanvas(Offset pt) => (
-                    x: ((pt.dx - plot.left) / plot.width).clamp(0.0, 1.0),
-                    y: ((plot.bottom - pt.dy) / plot.height).clamp(-0.4, 1.4),
-                  );
+                ({double x, double y}) fromCanvas(Offset pt) => (
+                      x: ((pt.dx - plot.left) / plot.width).clamp(0.0, 1.0),
+                      y: ((plot.bottom - pt.dy) / plot.height).clamp(-0.4, 1.4),
+                    );
 
-              final p1 = toCanvas(easing.x1, easing.y1);
-              final p2 = toCanvas(easing.x2, easing.y2);
+                final p1 = toCanvas(easing.x1, easing.y1);
+                final p2 = toCanvas(easing.x2, easing.y2);
 
-              return GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onPanStart: (d) {
-                  final d1 = (d.localPosition - p1).distance;
-                  final d2 = (d.localPosition - p2).distance;
-                  setState(() {
-                    if (d1 <= d2 && d1 < 38) {
-                      _draggingHandle = 1;
-                    } else if (d2 < 38) {
-                      _draggingHandle = 2;
-                    } else {
-                      _draggingHandle = d1 <= d2 ? 1 : 2;
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onPanStart: (d) {
+                    final d1 = (d.localPosition - p1).distance;
+                    final d2 = (d.localPosition - p2).distance;
+                    setState(() {
+                      if (d1 <= d2 && d1 < 38) {
+                        _draggingHandle = 1;
+                      } else if (d2 < 38) {
+                        _draggingHandle = 2;
+                      } else {
+                        _draggingHandle = d1 <= d2 ? 1 : 2;
+                      }
+                    });
+                  },
+                  onPanUpdate: (d) {
+                    final norm = fromCanvas(d.localPosition);
+                    if (_draggingHandle == 1) {
+                      _studio.updateActiveEasingCurve(
+                        easing.copyWith(x1: norm.x, y1: norm.y, presetName: null),
+                      );
+                    } else if (_draggingHandle == 2) {
+                      _studio.updateActiveEasingCurve(
+                        easing.copyWith(x2: norm.x, y2: norm.y, presetName: null),
+                      );
                     }
-                  });
-                },
-                onPanUpdate: (d) {
-                  final norm = fromCanvas(d.localPosition);
-                  if (_draggingHandle == 1) {
-                    _studio.updateActiveEasingCurve(
-                      easing.copyWith(x1: norm.x, y1: norm.y, presetName: null),
-                    );
-                  } else if (_draggingHandle == 2) {
-                    _studio.updateActiveEasingCurve(
-                      easing.copyWith(x2: norm.x, y2: norm.y, presetName: null),
-                    );
-                  }
-                },
-                onPanEnd: (_) => setState(() => _draggingHandle = 0),
-                child: CustomPaint(
-                  size: size,
-                  painter: _BezierCurveCanvasPainter(
-                    easing: easing,
-                    plotRect: plot,
-                    activeHandle: _draggingHandle,
+                  },
+                  onPanEnd: (_) => setState(() => _draggingHandle = 0),
+                  child: CustomPaint(
+                    size: size,
+                    painter: _BezierCurveCanvasPainter(
+                      easing: easing,
+                      plotRect: plot,
+                      activeHandle: _draggingHandle,
+                    ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
         ),
         const SizedBox(height: 8),
@@ -194,12 +197,12 @@ class _CurveEditorWidgetState extends State<CurveEditorWidget> {
                   ),
                   decoration: BoxDecoration(
                     color: easing == entry.value
-                        ? ParadoxColors.accentPurple.withValues(alpha: 0.24)
+                        ? ParadoxColors.bgHover
                         : ParadoxColors.bgElevated,
                     borderRadius: BorderRadius.circular(6),
                     border: Border.all(
                       color: easing == entry.value
-                          ? ParadoxColors.accentPurple
+                          ? ParadoxColors.borderStrong
                           : ParadoxColors.borderSubtle,
                     ),
                   ),
@@ -218,15 +221,14 @@ class _CurveEditorWidgetState extends State<CurveEditorWidget> {
           ],
         ),
 
-        // Quick 2.5D Smooth Spatial Motion Path Generators
         if (layer != null) ...[
           const SizedBox(height: 10),
           const Text(
-            'توليد مسار حركة 2.5D سلس للطبقة المحددة',
+            'توليد مسار حركة 2.5D سلس',
             style: TextStyle(
               fontSize: 10.5,
               fontWeight: FontWeight.w600,
-              color: ParadoxColors.textSecondary,
+              color: ParadoxColors.textMuted,
               letterSpacing: 0,
             ),
           ),
@@ -252,16 +254,14 @@ class _CurveEditorWidgetState extends State<CurveEditorWidget> {
           'layerId': layerId,
           'pattern': pattern,
         }),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(7),
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 6),
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: ParadoxColors.bgInteractive,
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(
-              color: ParadoxColors.accentCyan.withValues(alpha: 0.35),
-            ),
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(color: ParadoxColors.borderSubtle),
           ),
           child: Text(
             label,
@@ -269,8 +269,8 @@ class _CurveEditorWidgetState extends State<CurveEditorWidget> {
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               fontSize: 10.5,
-              color: ParadoxColors.accentCyan,
-              fontWeight: FontWeight.w600,
+              color: ParadoxColors.textPrimary,
+              fontWeight: FontWeight.w500,
               letterSpacing: 0,
             ),
           ),
@@ -298,10 +298,9 @@ class _BezierCurveCanvasPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Grid lines
     final gridPaint = Paint()
-      ..color = ParadoxColors.borderSubtle.withValues(alpha: 0.7)
-      ..strokeWidth = 0.8;
+      ..color = ParadoxColors.borderSubtle
+      ..strokeWidth = 0.7;
     for (var i = 0; i <= 4; i++) {
       final f = i / 4.0;
       canvas.drawLine(
@@ -316,89 +315,68 @@ class _BezierCurveCanvasPainter extends CustomPainter {
       );
     }
 
-    // Linear reference diagonal
     final p0 = _pt(0, 0);
     final p3 = _pt(1, 1);
     canvas.drawLine(
       p0,
       p3,
       Paint()
-        ..color = ParadoxColors.textMuted.withValues(alpha: 0.35)
-        ..strokeWidth = 1.0,
+        ..color = ParadoxColors.borderActive
+        ..strokeWidth = 0.9,
     );
 
     final p1 = _pt(easing.x1, easing.y1);
     final p2 = _pt(easing.x2, easing.y2);
 
-    // Handle arms
     canvas.drawLine(
       p0,
       p1,
       Paint()
-        ..color = ParadoxColors.accentCyan.withValues(alpha: 0.7)
-        ..strokeWidth = 1.4,
+        ..color = ParadoxColors.textMuted
+        ..strokeWidth = 1.1,
     );
     canvas.drawLine(
       p3,
       p2,
       Paint()
-        ..color = ParadoxColors.accentPurple.withValues(alpha: 0.7)
-        ..strokeWidth = 1.4,
+        ..color = ParadoxColors.textMuted
+        ..strokeWidth = 1.1,
     );
 
-    // Smooth Bézier curve sampled cleanly
     final curvePath = Path()..moveTo(p0.dx, p0.dy);
-    const steps = 48;
+    const steps = 40;
     for (var i = 1; i <= steps; i++) {
       final t = i / steps;
-      final y = easing.evaluate(t);
-      final pt = _pt(t, y);
+      final pt = _pt(t, easing.evaluate(t));
       curvePath.lineTo(pt.dx, pt.dy);
     }
 
+    // Crisp monochrome white curve (NO glow!)
     canvas.drawPath(
       curvePath,
       Paint()
-        ..color = ParadoxColors.accentPurple.withValues(alpha: 0.25)
+        ..color = ParadoxColors.accentPrimary
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 6.0
-        ..strokeCap = StrokeCap.round,
-    );
-    canvas.drawPath(
-      curvePath,
-      Paint()
-        ..color = ParadoxColors.accentCyan
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.4
+        ..strokeWidth = 2.0
         ..strokeCap = StrokeCap.round,
     );
 
-    // Endpoints
-    canvas.drawCircle(p0, 4.0, Paint()..color = ParadoxColors.textPrimary);
-    canvas.drawCircle(p3, 4.0, Paint()..color = ParadoxColors.textPrimary);
+    canvas.drawCircle(p0, 3.4, Paint()..color = ParadoxColors.textSecondary);
+    canvas.drawCircle(p3, 3.4, Paint()..color = ParadoxColors.textSecondary);
 
-    // Draggable control handles P1 & P2
     canvas.drawCircle(
       p1,
-      activeHandle == 1 ? 8.0 : 6.2,
+      activeHandle == 1 ? 7.5 : 5.5,
+      Paint()..color = Colors.white,
+    );
+    canvas.drawCircle(p1, 2.2, Paint()..color = ParadoxColors.bgBlack);
+
+    canvas.drawCircle(
+      p2,
+      activeHandle == 2 ? 7.5 : 5.5,
       Paint()..color = ParadoxColors.accentCyan,
     );
-    canvas.drawCircle(
-      p1,
-      2.6,
-      Paint()..color = ParadoxColors.bgDeep,
-    );
-
-    canvas.drawCircle(
-      p2,
-      activeHandle == 2 ? 8.0 : 6.2,
-      Paint()..color = ParadoxColors.accentPurple,
-    );
-    canvas.drawCircle(
-      p2,
-      2.6,
-      Paint()..color = ParadoxColors.bgDeep,
-    );
+    canvas.drawCircle(p2, 2.2, Paint()..color = ParadoxColors.bgBlack);
   }
 
   @override

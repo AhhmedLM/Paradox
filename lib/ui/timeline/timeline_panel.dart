@@ -8,9 +8,9 @@ import '../../core/models/layer_node.dart';
 import '../../state/studio_controller.dart';
 import 'waveform_painter.dart';
 
-/// Region 4 (Bottom-Right under Viewport): Multi-track Timeline supporting
-/// 2.5D Camera track, Image Layer tracks with smooth keyframes/motion paths,
-/// and independent Audio Layer tracks with live waveforms & clip dragging.
+/// Region 4 (Bottom-Right under Viewport): Samsung Studio-inspired monochrome
+/// multi-track Timeline with isolated playhead [ValueListenableBuilder] so
+/// playback never rebuilds track lanes or waveforms.
 class TimelinePanel extends StatefulWidget {
   const TimelinePanel({
     super.key,
@@ -24,9 +24,9 @@ class TimelinePanel extends StatefulWidget {
 }
 
 class _TimelinePanelState extends State<TimelinePanel> {
-  static const double _headerWidth = 176.0;
-  static const double _rulerHeight = 26.0;
-  static const double _rowHeight = 36.0;
+  static const double _headerWidth = 166.0;
+  static const double _rulerHeight = 24.0;
+  static const double _rowHeight = 35.0;
 
   final ScrollController _horizontalScroll = ScrollController();
   final ScrollController _verticalScrollHeaders = ScrollController();
@@ -72,67 +72,58 @@ class _TimelinePanelState extends State<TimelinePanel> {
     final totalTrackWidth = math.max(540.0, project.duration * pxPerSec + 80.0);
 
     return Container(
-      color: ParadoxColors.bgSurface,
+      color: ParadoxColors.bgDeep,
       child: Column(
         children: [
-          // Timeline mini toolbar
+          // Slim flat monochrome Timeline toolbar
           Container(
             height: 32,
             padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: const BoxDecoration(
-              color: ParadoxColors.bgElevated,
+              color: ParadoxColors.bgSurface,
               border: Border(
                 bottom: BorderSide(color: ParadoxColors.borderSubtle),
               ),
             ),
             child: Row(
               children: [
-                const Icon(
-                  Icons.view_timeline_rounded,
-                  size: 15,
-                  color: ParadoxColors.accentBlue,
-                ),
-                const SizedBox(width: 6),
                 const Text(
                   'التايم لاين',
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: 11.5,
                     fontWeight: FontWeight.w600,
                     color: ParadoxColors.textPrimary,
                     letterSpacing: 0,
                   ),
                 ),
                 const SizedBox(width: 10),
-                _miniPillButton(
-                  icon: Icons.diamond_rounded,
+                _flatPillBtn(
+                  icon: Icons.diamond_outlined,
                   label: 'مفتاح حركة',
-                  color: ParadoxColors.accentAmber,
                   onTap: _studio.stampTransformKeyframesAtPlayhead,
                 ),
                 const SizedBox(width: 6),
-                _miniPillButton(
-                  icon: Icons.audiotrack_rounded,
-                  label: '+ مسار صوتي',
-                  color: ParadoxColors.accentCyan,
+                _flatPillBtn(
+                  icon: Icons.add_rounded,
+                  label: 'مسار صوتي',
                   onTap: () => _studio.dispatch('add_audio_track', {
                     'name': 'مسار صوتي ${project.audioTracks.length + 1}',
                   }),
                 ),
-                const SizedBox(width: 8),
-                _miniToggle(
+                const SizedBox(width: 6),
+                _flatTogglePill(
                   label: 'تسجيل تلقائي',
                   active: _studio.autoKeyframe,
-                  activeColor: ParadoxColors.accentRose,
                   onTap: () => _studio.setAutoKeyframe(!_studio.autoKeyframe),
                 ),
                 const Spacer(),
                 const Icon(
-                  Icons.zoom_out_rounded,
+                  Icons.remove_rounded,
                   size: 14,
                   color: ParadoxColors.textMuted,
                 ),
                 SizedBox(
-                  width: 90,
+                  width: 82,
                   child: Slider(
                     value: pxPerSec,
                     min: 45,
@@ -141,7 +132,7 @@ class _TimelinePanelState extends State<TimelinePanel> {
                   ),
                 ),
                 const Icon(
-                  Icons.zoom_in_rounded,
+                  Icons.add_rounded,
                   size: 14,
                   color: ParadoxColors.textMuted,
                 ),
@@ -149,21 +140,20 @@ class _TimelinePanelState extends State<TimelinePanel> {
             ),
           ),
 
-          // Main split: RTL puts track headers on the RIGHT and tracks on the LEFT
+          // Main split: RTL puts Track Headers on RIGHT and Tracks on LEFT
           Expanded(
             child: Row(
               children: [
-                // RIGHT column: Track headers
+                // RIGHT: Track Headers
                 SizedBox(
                   width: _headerWidth,
                   child: Column(
                     children: [
-                      // Corner above headers matching ruler height
                       Container(
                         height: _rulerHeight,
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                         decoration: const BoxDecoration(
-                          color: ParadoxColors.bgDeep,
+                          color: ParadoxColors.bgBlack,
                           border: Border(
                             bottom: BorderSide(color: ParadoxColors.borderSubtle),
                             left: BorderSide(color: ParadoxColors.borderSubtle),
@@ -202,7 +192,7 @@ class _TimelinePanelState extends State<TimelinePanel> {
                   ),
                 ),
 
-                // LEFT column: Scrollable LTR timeline ruler + horizontal tracks + playhead
+                // LEFT: Scrollable LTR Ruler + Track Lanes + Isolated White Playhead
                 Expanded(
                   child: Directionality(
                     textDirection: TextDirection.ltr,
@@ -218,27 +208,26 @@ class _TimelinePanelState extends State<TimelinePanel> {
                             children: [
                               Column(
                                 children: [
-                                  // Interactive Time Ruler
                                   GestureDetector(
                                     behavior: HitTestBehavior.opaque,
                                     onTapDown: (d) =>
                                         _scrubFromLocalDx(d.localPosition.dx),
                                     onHorizontalDragUpdate: (d) =>
                                         _scrubFromLocalDx(d.localPosition.dx),
-                                    child: SizedBox(
-                                      height: _rulerHeight,
-                                      width: totalTrackWidth,
-                                      child: CustomPaint(
-                                        painter: _TimeRulerPainter(
-                                          duration: project.duration,
-                                          pxPerSec: pxPerSec,
-                                          fps: project.fps,
+                                    child: RepaintBoundary(
+                                      child: SizedBox(
+                                        height: _rulerHeight,
+                                        width: totalTrackWidth,
+                                        child: CustomPaint(
+                                          painter: _TimeRulerPainter(
+                                            duration: project.duration,
+                                            pxPerSec: pxPerSec,
+                                            fps: project.fps,
+                                          ),
                                         ),
                                       ),
                                     ),
                                   ),
-
-                                  // Track Lanes
                                   Expanded(
                                     child: ListView(
                                       controller: _verticalScrollTracks,
@@ -266,36 +255,42 @@ class _TimelinePanelState extends State<TimelinePanel> {
                                 ],
                               ),
 
-                              // Playhead vertical line + handle
-                              Positioned(
-                                left: _studio.currentTime * pxPerSec - 6,
-                                top: 0,
-                                bottom: 0,
-                                child: IgnorePointer(
-                                  child: SizedBox(
-                                    width: 12,
-                                    child: Column(
-                                      children: [
-                                        Container(
-                                          width: 12,
-                                          height: 12,
-                                          decoration: const BoxDecoration(
-                                            color: ParadoxColors.accentRose,
-                                            borderRadius: BorderRadius.vertical(
-                                              bottom: Radius.circular(6),
+                              // Isolated high-FPS pure white Samsung Studio playhead
+                              ValueListenableBuilder<double>(
+                                valueListenable: _studio.playheadNotifier,
+                                builder: (_, timeSec, _) {
+                                  return Positioned(
+                                    left: timeSec * pxPerSec - 5,
+                                    top: 0,
+                                    bottom: 0,
+                                    child: IgnorePointer(
+                                      child: SizedBox(
+                                        width: 10,
+                                        child: Column(
+                                          children: [
+                                            Container(
+                                              width: 8,
+                                              height: 10,
+                                              decoration: const BoxDecoration(
+                                                color: Colors.white,
+                                                borderRadius:
+                                                    BorderRadius.vertical(
+                                                  bottom: Radius.circular(4),
+                                                ),
+                                              ),
                                             ),
-                                          ),
+                                            Expanded(
+                                              child: Container(
+                                                width: 1.5,
+                                                color: Colors.white,
+                                              ),
+                                            ),
+                                          ],
                                         ),
-                                        Expanded(
-                                          child: Container(
-                                            width: 1.8,
-                                            color: ParadoxColors.accentRose,
-                                          ),
-                                        ),
-                                      ],
+                                      ),
                                     ),
-                                  ),
-                                ),
+                                  );
+                                },
                               ),
                             ],
                           ),
@@ -320,28 +315,28 @@ class _TimelinePanelState extends State<TimelinePanel> {
         height: _rowHeight,
         padding: const EdgeInsets.symmetric(horizontal: 8),
         decoration: BoxDecoration(
-          color: selected
-              ? ParadoxColors.accentAmber.withValues(alpha: 0.16)
-              : ParadoxColors.bgElevated.withValues(alpha: 0.65),
+          color: selected ? ParadoxColors.bgInteractive : ParadoxColors.bgSurface,
           border: const Border(
             bottom: BorderSide(color: ParadoxColors.borderSubtle),
           ),
         ),
-        child: const Row(
+        child: Row(
           children: [
             Icon(
-              Icons.videocam_rounded,
-              size: 15,
-              color: ParadoxColors.accentAmber,
+              Icons.videocam_outlined,
+              size: 14,
+              color: selected
+                  ? ParadoxColors.textPrimary
+                  : ParadoxColors.textSecondary,
             ),
-            SizedBox(width: 6),
-            Expanded(
+            const SizedBox(width: 6),
+            const Expanded(
               child: Text(
                 'الكاميرا 2.5D',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 11.5,
+                  fontSize: 11,
                   fontWeight: FontWeight.w600,
                   color: ParadoxColors.textPrimary,
                   letterSpacing: 0,
@@ -362,9 +357,7 @@ class _TimelinePanelState extends State<TimelinePanel> {
         height: _rowHeight,
         padding: const EdgeInsets.symmetric(horizontal: 6),
         decoration: BoxDecoration(
-          color: selected
-              ? ParadoxColors.accentBlue.withValues(alpha: 0.16)
-              : ParadoxColors.bgSurface,
+          color: selected ? ParadoxColors.bgInteractive : ParadoxColors.bgDeep,
           border: const Border(
             bottom: BorderSide(color: ParadoxColors.borderSubtle),
           ),
@@ -372,19 +365,21 @@ class _TimelinePanelState extends State<TimelinePanel> {
         child: Row(
           children: [
             Container(
-              width: 3,
-              height: 20,
+              width: 2.5,
+              height: 16,
               decoration: BoxDecoration(
-                color: Color(layer.accentColorValue),
-                borderRadius: BorderRadius.circular(3),
+                color: selected
+                    ? ParadoxColors.textPrimary
+                    : ParadoxColors.borderActive,
+                borderRadius: BorderRadius.circular(2),
               ),
             ),
-            const SizedBox(width: 5),
+            const SizedBox(width: 6),
             if (layer.parentId != null) ...[
               const Icon(
                 Icons.subdirectory_arrow_left_rounded,
                 size: 12,
-                color: ParadoxColors.accentAmber,
+                color: ParadoxColors.textMuted,
               ),
               const SizedBox(width: 2),
             ],
@@ -395,7 +390,7 @@ class _TimelinePanelState extends State<TimelinePanel> {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 11,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
                   color: layer.visible
                       ? ParadoxColors.textPrimary
                       : ParadoxColors.textMuted,
@@ -412,8 +407,8 @@ class _TimelinePanelState extends State<TimelinePanel> {
                 padding: const EdgeInsets.all(3),
                 child: Icon(
                   layer.visible
-                      ? Icons.visibility_rounded
-                      : Icons.visibility_off_rounded,
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
                   size: 13,
                   color: layer.visible
                       ? ParadoxColors.textSecondary
@@ -429,10 +424,10 @@ class _TimelinePanelState extends State<TimelinePanel> {
               child: Padding(
                 padding: const EdgeInsets.all(3),
                 child: Icon(
-                  layer.locked ? Icons.lock_rounded : Icons.lock_open_rounded,
+                  layer.locked ? Icons.lock_outline_rounded : Icons.lock_open_rounded,
                   size: 13,
                   color: layer.locked
-                      ? ParadoxColors.accentAmber
+                      ? ParadoxColors.textPrimary
                       : ParadoxColors.textMuted,
                 ),
               ),
@@ -451,19 +446,17 @@ class _TimelinePanelState extends State<TimelinePanel> {
         height: _rowHeight,
         padding: const EdgeInsets.symmetric(horizontal: 6),
         decoration: BoxDecoration(
-          color: selected
-              ? ParadoxColors.accentCyan.withValues(alpha: 0.14)
-              : const Color(0xFF0E1520),
+          color: selected ? ParadoxColors.bgInteractive : ParadoxColors.bgBlack,
           border: const Border(
             bottom: BorderSide(color: ParadoxColors.borderSubtle),
           ),
         ),
         child: Row(
           children: [
-            Icon(
+            const Icon(
               Icons.graphic_eq_rounded,
-              size: 14,
-              color: Color(track.colorValue),
+              size: 13,
+              color: ParadoxColors.accentCyan,
             ),
             const SizedBox(width: 5),
             Expanded(
@@ -483,7 +476,6 @@ class _TimelinePanelState extends State<TimelinePanel> {
             _trackBadgeToggle(
               label: 'M',
               active: track.muted,
-              activeColor: ParadoxColors.accentRose,
               onTap: () => _studio.dispatch('update_audio_track', {
                 'trackId': track.id,
                 'muted': !track.muted,
@@ -493,7 +485,6 @@ class _TimelinePanelState extends State<TimelinePanel> {
             _trackBadgeToggle(
               label: 'S',
               active: track.solo,
-              activeColor: ParadoxColors.accentAmber,
               onTap: () => _studio.dispatch('update_audio_track', {
                 'trackId': track.id,
                 'solo': !track.solo,
@@ -517,8 +508,8 @@ class _TimelinePanelState extends State<TimelinePanel> {
         width: totalWidth,
         decoration: BoxDecoration(
           color: _studio.cameraSelected
-              ? ParadoxColors.accentAmber.withValues(alpha: 0.08)
-              : ParadoxColors.bgDeep.withValues(alpha: 0.75),
+              ? ParadoxColors.bgElevated
+              : ParadoxColors.bgSurface,
           border: const Border(
             bottom: BorderSide(color: ParadoxColors.borderSubtle),
           ),
@@ -527,8 +518,8 @@ class _TimelinePanelState extends State<TimelinePanel> {
           children: [
             for (final t in kfTimes)
               Positioned(
-                left: t * pxPerSec - 6,
-                top: (_rowHeight - 12) * 0.5,
+                left: t * pxPerSec - 5,
+                top: (_rowHeight - 10) * 0.5,
                 child: GestureDetector(
                   onTap: () {
                     _studio.selectCamera();
@@ -536,7 +527,7 @@ class _TimelinePanelState extends State<TimelinePanel> {
                   },
                   child: const Icon(
                     Icons.diamond_rounded,
-                    size: 12,
+                    size: 10,
                     color: ParadoxColors.accentAmber,
                   ),
                 ),
@@ -554,8 +545,8 @@ class _TimelinePanelState extends State<TimelinePanel> {
   ) {
     final selected = _studio.selectedLayerId == layer.id;
     final barLeft = layer.startTime * pxPerSec;
-    final barWidth = math.max(18.0, (layer.endTime - layer.startTime) * pxPerSec);
-    final accent = Color(layer.accentColorValue);
+    final barWidth =
+        math.max(18.0, (layer.endTime - layer.startTime) * pxPerSec);
     final kfTimes = layer.allKeyframeTimes;
 
     return GestureDetector(
@@ -567,9 +558,7 @@ class _TimelinePanelState extends State<TimelinePanel> {
         height: _rowHeight,
         width: totalWidth,
         decoration: BoxDecoration(
-          color: selected
-              ? ParadoxColors.accentBlue.withValues(alpha: 0.07)
-              : ParadoxColors.bgSurface,
+          color: selected ? ParadoxColors.bgSurface : ParadoxColors.bgDeep,
           border: const Border(
             bottom: BorderSide(color: ParadoxColors.borderSubtle),
           ),
@@ -583,10 +572,14 @@ class _TimelinePanelState extends State<TimelinePanel> {
               height: _rowHeight - 10,
               child: Container(
                 decoration: BoxDecoration(
-                  color: accent.withValues(alpha: selected ? 0.30 : 0.18),
+                  color: selected
+                      ? ParadoxColors.bgHover
+                      : ParadoxColors.bgElevated,
                   borderRadius: BorderRadius.circular(5),
                   border: Border.all(
-                    color: accent.withValues(alpha: selected ? 0.9 : 0.45),
+                    color: selected
+                        ? ParadoxColors.borderStrong
+                        : ParadoxColors.borderSubtle,
                   ),
                 ),
                 alignment: Alignment.centerLeft,
@@ -595,17 +588,17 @@ class _TimelinePanelState extends State<TimelinePanel> {
                     ? Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(
+                          const Icon(
                             Icons.gesture_rounded,
-                            size: 12,
-                            color: accent,
+                            size: 11,
+                            color: ParadoxColors.textSecondary,
                           ),
                           const SizedBox(width: 4),
                           Text(
                             'منحنى (${layer.motionPath.length})',
                             style: const TextStyle(
                               fontSize: 9.5,
-                              color: ParadoxColors.textPrimary,
+                              color: ParadoxColors.textSecondary,
                               letterSpacing: 0,
                             ),
                           ),
@@ -616,8 +609,8 @@ class _TimelinePanelState extends State<TimelinePanel> {
             ),
             for (final t in kfTimes)
               Positioned(
-                left: t * pxPerSec - 6,
-                top: (_rowHeight - 12) * 0.5,
+                left: t * pxPerSec - 5,
+                top: (_rowHeight - 10) * 0.5,
                 child: GestureDetector(
                   onTap: () {
                     _studio.selectLayer(layer.id);
@@ -625,7 +618,7 @@ class _TimelinePanelState extends State<TimelinePanel> {
                   },
                   child: const Icon(
                     Icons.diamond_rounded,
-                    size: 12,
+                    size: 10,
                     color: ParadoxColors.accentAmber,
                   ),
                 ),
@@ -641,12 +634,11 @@ class _TimelinePanelState extends State<TimelinePanel> {
     double totalWidth,
     double pxPerSec,
   ) {
-    final trackColor = Color(track.colorValue);
     return Container(
       height: _rowHeight,
       width: totalWidth,
       decoration: const BoxDecoration(
-        color: Color(0xFF0C121D),
+        color: ParadoxColors.bgBlack,
         border: Border(
           bottom: BorderSide(color: ParadoxColors.borderSubtle),
         ),
@@ -663,8 +655,9 @@ class _TimelinePanelState extends State<TimelinePanel> {
                 onTap: () => _studio.selectAudioClip(track.id, clip.id),
                 onHorizontalDragUpdate: (details) {
                   if (track.locked) return;
-                  final nextStart = (clip.startTime + details.delta.dx / pxPerSec)
-                      .clamp(0.0, _studio.project.duration - 0.1);
+                  final nextStart =
+                      (clip.startTime + details.delta.dx / pxPerSec)
+                          .clamp(0.0, _studio.project.duration - 0.1);
                   _studio.dispatch(
                     'update_audio_clip',
                     {
@@ -676,57 +669,61 @@ class _TimelinePanelState extends State<TimelinePanel> {
                     recordUndo: false,
                   );
                 },
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: trackColor.withValues(
-                      alpha: _studio.selectedAudioClipId == clip.id ? 0.28 : 0.16,
-                    ),
-                    borderRadius: BorderRadius.circular(5),
-                    border: Border.all(
+                child: RepaintBoundary(
+                  child: Container(
+                    decoration: BoxDecoration(
                       color: _studio.selectedAudioClipId == clip.id
-                          ? trackColor
-                          : trackColor.withValues(alpha: 0.55),
+                          ? ParadoxColors.bgHover
+                          : ParadoxColors.bgElevated,
+                      borderRadius: BorderRadius.circular(5),
+                      border: Border.all(
+                        color: _studio.selectedAudioClipId == clip.id
+                            ? ParadoxColors.borderStrong
+                            : ParadoxColors.borderSubtle,
+                      ),
                     ),
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        CustomPaint(
-                          painter: WaveformPainter(
-                            peaks: _studio.project
-                                    .findAsset(clip.assetId)
-                                    ?.waveformPeaks ??
-                                const [],
-                            color: track.muted
-                                ? ParadoxColors.textMuted
-                                : trackColor,
-                            fadeInFraction: clip.duration > 0
-                                ? (clip.fadeIn / clip.duration).clamp(0.0, 0.5)
-                                : 0.0,
-                            fadeOutFraction: clip.duration > 0
-                                ? (clip.fadeOut / clip.duration).clamp(0.0, 0.5)
-                                : 0.0,
-                          ),
-                        ),
-                        Positioned(
-                          top: 2,
-                          left: 5,
-                          right: 5,
-                          child: Text(
-                            clip.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w600,
-                              color: ParadoxColors.textPrimary,
-                              letterSpacing: 0,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          CustomPaint(
+                            painter: WaveformPainter(
+                              peaks: _studio.project
+                                      .findAsset(clip.assetId)
+                                      ?.waveformPeaks ??
+                                  const [],
+                              color: track.muted
+                                  ? ParadoxColors.textMuted
+                                  : ParadoxColors.accentCyan,
+                              fadeInFraction: clip.duration > 0
+                                  ? (clip.fadeIn / clip.duration)
+                                      .clamp(0.0, 0.5)
+                                  : 0.0,
+                              fadeOutFraction: clip.duration > 0
+                                  ? (clip.fadeOut / clip.duration)
+                                      .clamp(0.0, 0.5)
+                                  : 0.0,
                             ),
                           ),
-                        ),
-                      ],
+                          Positioned(
+                            top: 2,
+                            left: 5,
+                            right: 5,
+                            child: Text(
+                              clip.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w500,
+                                color: ParadoxColors.textPrimary,
+                                letterSpacing: 0,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -740,7 +737,6 @@ class _TimelinePanelState extends State<TimelinePanel> {
   Widget _trackBadgeToggle({
     required String label,
     required bool active,
-    required Color activeColor,
     required VoidCallback onTap,
   }) {
     return InkWell(
@@ -752,52 +748,47 @@ class _TimelinePanelState extends State<TimelinePanel> {
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: active
-              ? activeColor.withValues(alpha: 0.24)
+              ? ParadoxColors.accentPrimary
               : ParadoxColors.bgInteractive,
           borderRadius: BorderRadius.circular(4),
-          border: Border.all(
-            color: active ? activeColor : ParadoxColors.borderSubtle,
-          ),
         ),
         child: Text(
           label,
           style: TextStyle(
-            fontSize: 10,
+            fontSize: 9.5,
             fontWeight: FontWeight.w700,
-            color: active ? activeColor : ParadoxColors.textMuted,
+            color: active ? ParadoxColors.bgBlack : ParadoxColors.textSecondary,
           ),
         ),
       ),
     );
   }
 
-  Widget _miniPillButton({
+  Widget _flatPillBtn({
     required IconData icon,
     required String label,
-    required Color color,
     required VoidCallback onTap,
   }) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
+      borderRadius: BorderRadius.circular(7),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        height: 23,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
         decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.14),
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: color.withValues(alpha: 0.45)),
+          color: ParadoxColors.bgInteractive,
+          borderRadius: BorderRadius.circular(7),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 12, color: color),
+            Icon(icon, size: 12, color: ParadoxColors.textPrimary),
             const SizedBox(width: 4),
             Text(
               label,
-              style: TextStyle(
+              style: const TextStyle(
                 fontSize: 10.5,
-                fontWeight: FontWeight.w600,
-                color: color,
+                color: ParadoxColors.textPrimary,
                 letterSpacing: 0,
               ),
             ),
@@ -807,34 +798,36 @@ class _TimelinePanelState extends State<TimelinePanel> {
     );
   }
 
-  Widget _miniToggle({
+  Widget _flatTogglePill({
     required String label,
     required bool active,
-    required Color activeColor,
     required VoidCallback onTap,
   }) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
+      borderRadius: BorderRadius.circular(7),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        height: 23,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
         decoration: BoxDecoration(
-          color: active
-              ? activeColor.withValues(alpha: 0.18)
-              : ParadoxColors.bgDeep,
-          borderRadius: BorderRadius.circular(6),
+          color: active ? ParadoxColors.bgHover : ParadoxColors.bgDeep,
+          borderRadius: BorderRadius.circular(7),
           border: Border.all(
-            color: active ? activeColor : ParadoxColors.borderSubtle,
+            color: active
+                ? ParadoxColors.borderStrong
+                : ParadoxColors.borderSubtle,
           ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 6,
-              height: 6,
+              width: 5.5,
+              height: 5.5,
               decoration: BoxDecoration(
-                color: active ? activeColor : ParadoxColors.textMuted,
+                color: active
+                    ? ParadoxColors.accentRose
+                    : ParadoxColors.textMuted,
                 shape: BoxShape.circle,
               ),
             ),
@@ -843,7 +836,9 @@ class _TimelinePanelState extends State<TimelinePanel> {
               label,
               style: TextStyle(
                 fontSize: 10.5,
-                color: active ? activeColor : ParadoxColors.textSecondary,
+                color: active
+                    ? ParadoxColors.textPrimary
+                    : ParadoxColors.textSecondary,
                 letterSpacing: 0,
               ),
             ),
@@ -869,7 +864,7 @@ class _TimeRulerPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.drawRect(
       Offset.zero & size,
-      Paint()..color = ParadoxColors.bgDeep,
+      Paint()..color = ParadoxColors.bgBlack,
     );
     canvas.drawLine(
       Offset(0, size.height - 0.5),
@@ -878,17 +873,17 @@ class _TimeRulerPainter extends CustomPainter {
     );
 
     final majorPaint = Paint()
-      ..color = ParadoxColors.textSecondary.withValues(alpha: 0.7)
+      ..color = ParadoxColors.textMuted
       ..strokeWidth = 1.0;
     final minorPaint = Paint()
-      ..color = ParadoxColors.borderActive
+      ..color = ParadoxColors.borderSubtle
       ..strokeWidth = 1.0;
 
     final maxSec = duration.ceil();
     for (var s = 0; s <= maxSec; s++) {
       final x = s * pxPerSec;
       canvas.drawLine(
-        Offset(x, size.height - 11),
+        Offset(x, size.height - 9),
         Offset(x, size.height),
         majorPaint,
       );
@@ -898,7 +893,7 @@ class _TimeRulerPainter extends CustomPainter {
           text: '${s}s',
           style: const TextStyle(
             fontSize: 9.5,
-            color: ParadoxColors.textSecondary,
+            color: ParadoxColors.textMuted,
             fontFeatures: [FontFeature.tabularFigures()],
           ),
         ),
@@ -906,13 +901,12 @@ class _TimeRulerPainter extends CustomPainter {
       )..layout();
       tp.paint(canvas, Offset(x + 3, 2));
 
-      // Sub-second ticks
       final subDivs = pxPerSec > 130 ? 4 : 2;
       for (var sub = 1; sub < subDivs; sub++) {
         final sx = x + (sub / subDivs) * pxPerSec;
         if (sx > duration * pxPerSec) break;
         canvas.drawLine(
-          Offset(sx, size.height - 5),
+          Offset(sx, size.height - 4),
           Offset(sx, size.height),
           minorPaint,
         );

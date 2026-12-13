@@ -2,16 +2,20 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/engine/sample_assets_generator.dart';
 import '../../core/engine/scene_evaluator.dart';
 import '../../core/models/media_asset.dart';
 import '../../core/models/paradox_project.dart';
 import '../../services/asset_image_cache.dart';
 
-/// Pure deterministic 2.5D scene renderer shared identically between the live
-/// interactive Viewport and the offscreen PNG Frame Exporter.
+/// Pure deterministic, high-FPS 2.5D scene renderer shared identically between
+/// the live interactive Viewport, Home Screen thumbnails, and PNG Frame Exporter.
 class SceneRenderer {
   const SceneRenderer._();
+
+  static final Paint _bgPaint = Paint();
+  static final Paint _gridPaint = Paint()
+    ..color = const Color(0x14FFFFFF)
+    ..strokeWidth = 1.0;
 
   static void renderStage({
     required Canvas canvas,
@@ -26,17 +30,17 @@ class SceneRenderer {
     // 1. Background fill
     canvas.save();
     canvas.clipRect(stageRect);
-    canvas.drawRect(
-      stageRect,
-      Paint()..color = Color(project.backgroundColorValue),
-    );
+    _bgPaint.color = Color(project.backgroundColorValue);
+    canvas.drawRect(stageRect, _bgPaint);
 
     if (drawDepthGrid) {
       _drawSubtle25DGrid(canvas, stageSize, scene);
     }
 
     // 2. Render each visible 2.5D layer in back-to-front painter's order
-    for (final evalLayer in scene.layersBackToFront) {
+    final layers = scene.layersBackToFront;
+    for (var i = 0; i < layers.length; i++) {
+      final evalLayer = layers[i];
       final layer = evalLayer.layer;
       final asset = project.findAsset(layer.assetId);
 
@@ -81,6 +85,7 @@ class SceneRenderer {
     required Color accentColor,
     required AssetImageCache imageCache,
   }) {
+    final clampedOpacity = opacity.clamp(0.0, 1.0);
     if (asset != null) {
       final ui.Image? decoded = imageCache.getImage(asset.id);
       if (decoded != null) {
@@ -91,19 +96,30 @@ class SceneRenderer {
           decoded.height.toDouble(),
         );
         final paint = Paint()
-          ..filterQuality = FilterQuality.high
-          ..color = Color.fromRGBO(255, 255, 255, opacity.clamp(0.0, 1.0));
+          ..filterQuality = FilterQuality.medium
+          ..color = Color.fromRGBO(255, 255, 255, clampedOpacity);
         canvas.drawImageRect(decoded, src, rect, paint);
         return;
       }
 
       if (asset.proceduralPreset != null) {
-        SampleAssetsGenerator.paintProceduralImage(
-          canvas,
-          rect,
-          asset.proceduralPreset!,
-          opacity: opacity,
-        );
+        // Draw pre-recorded ui.Picture scaled into localRect (orders of
+        // magnitude faster than rebuilding paths & gradients each frame).
+        final pic = imageCache.getProceduralPicture(asset.proceduralPreset!);
+        final base = AssetImageCache.proceduralCacheBaseSize;
+        final needsLayer = clampedOpacity < 0.995;
+        if (needsLayer) {
+          canvas.saveLayer(
+            rect,
+            Paint()..color = Color.fromRGBO(255, 255, 255, clampedOpacity),
+          );
+        } else {
+          canvas.save();
+        }
+        canvas.translate(rect.left, rect.top);
+        canvas.scale(rect.width / base, rect.height / base);
+        canvas.drawPicture(pic);
+        canvas.restore();
         return;
       }
 
@@ -111,14 +127,14 @@ class SceneRenderer {
       imageCache.ensureLoaded(asset);
     }
 
-    // Graceful stylized placeholder while an image loads or if missing
+    // Minimal monochrome placeholder while loading
     final fill = Paint()
-      ..color = accentColor.withValues(alpha: 0.25 * opacity);
+      ..color = accentColor.withValues(alpha: 0.14 * clampedOpacity);
     final border = Paint()
-      ..color = accentColor.withValues(alpha: 0.85 * opacity)
+      ..color = const Color(0xFF525252).withValues(alpha: clampedOpacity)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.0;
-    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(14));
+      ..strokeWidth = 1.5;
+    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(10));
     canvas.drawRRect(rrect, fill);
     canvas.drawRRect(rrect, border);
   }
@@ -128,25 +144,20 @@ class SceneRenderer {
     Size stageSize,
     EvaluatedScene scene,
   ) {
-    final gridPaint = Paint()
-      ..color = const Color(0x16FFFFFF)
-      ..strokeWidth = 1.0;
-
     final cx = stageSize.width * 0.5;
     final cy = stageSize.height * 0.5;
-
-    // Subtle parallax center reticle responding to camera offset
     final parallaxX = cx - scene.camera.x * 0.25;
     final parallaxY = cy - scene.camera.y * 0.25;
+
     canvas.drawLine(
       Offset(parallaxX, 0),
       Offset(parallaxX, stageSize.height),
-      gridPaint,
+      _gridPaint,
     );
     canvas.drawLine(
       Offset(0, parallaxY),
       Offset(stageSize.width, parallaxY),
-      gridPaint,
+      _gridPaint,
     );
   }
 }

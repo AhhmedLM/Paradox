@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/theme/paradox_theme.dart';
 import '../../state/stylus_controller.dart';
 
-/// Android Tablet & S-Pen Ergonomics settings panel inside Region 3 («مخصص»).
+/// Monochrome Android Tablet & S-Pen Ergonomics settings panel inside «مخصص».
 class StylusSettingsPanel extends StatelessWidget {
   const StylusSettingsPanel({
     super.key,
@@ -17,30 +17,23 @@ class StylusSettingsPanel extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(8),
       children: [
-        // Palm Rejection mode card
         Container(
-          padding: const EdgeInsets.all(8),
+          padding: const EdgeInsets.all(9),
           decoration: BoxDecoration(
             color: ParadoxColors.bgDeep,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: ParadoxColors.accentEmerald.withValues(alpha: 0.4),
-            ),
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: ParadoxColors.borderSubtle),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  const Icon(
-                    Icons.pan_tool_alt_rounded,
-                    size: 14,
-                    color: ParadoxColors.accentEmerald,
-                  ),
-                  const SizedBox(width: 6),
                   const Expanded(
                     child: Text(
                       'عزل راحة اليد (Palm Rejection)',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,
@@ -55,14 +48,14 @@ class StylusSettingsPanel extends StatelessWidget {
                         vertical: 2,
                       ),
                       decoration: BoxDecoration(
-                        color: ParadoxColors.accentEmerald.withValues(alpha: 0.18),
+                        color: ParadoxColors.bgInteractive,
                         borderRadius: BorderRadius.circular(99),
                       ),
                       child: Text(
                         'عُزل ${stylus.palmRejectedCount}',
                         style: const TextStyle(
                           fontSize: 9.5,
-                          color: ParadoxColors.accentEmerald,
+                          color: ParadoxColors.textSecondary,
                           letterSpacing: 0,
                         ),
                       ),
@@ -84,13 +77,12 @@ class StylusSettingsPanel extends StatelessWidget {
                             alignment: Alignment.center,
                             decoration: BoxDecoration(
                               color: stylus.palmRejectionMode == mode
-                                  ? ParadoxColors.accentEmerald
-                                      .withValues(alpha: 0.22)
+                                  ? ParadoxColors.bgHover
                                   : ParadoxColors.bgElevated,
                               borderRadius: BorderRadius.circular(6),
                               border: Border.all(
                                 color: stylus.palmRejectionMode == mode
-                                    ? ParadoxColors.accentEmerald
+                                    ? ParadoxColors.borderStrong
                                     : ParadoxColors.borderSubtle,
                               ),
                             ),
@@ -102,7 +94,7 @@ class StylusSettingsPanel extends StatelessWidget {
                                 fontSize: 10,
                                 fontWeight: stylus.palmRejectionMode == mode
                                     ? FontWeight.w600
-                                    : FontWeight.w500,
+                                    : FontWeight.w400,
                                 color: stylus.palmRejectionMode == mode
                                     ? ParadoxColors.textPrimary
                                     : ParadoxColors.textSecondary,
@@ -129,12 +121,11 @@ class StylusSettingsPanel extends StatelessWidget {
         ),
         const SizedBox(height: 8),
 
-        // S-Pen Side Barrel Button action
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
           decoration: BoxDecoration(
             color: ParadoxColors.bgDeep,
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(9),
             border: Border.all(color: ParadoxColors.borderSubtle),
           ),
           child: Column(
@@ -143,9 +134,8 @@ class StylusSettingsPanel extends StatelessWidget {
               const Text(
                 'وظيفة الزر الجانبي للقلم (S-Pen)',
                 style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: ParadoxColors.textSecondary,
+                  fontSize: 10.5,
+                  color: ParadoxColors.textMuted,
                   letterSpacing: 0,
                 ),
               ),
@@ -163,10 +153,7 @@ class StylusSettingsPanel extends StatelessWidget {
                   ),
                   items: [
                     for (final a in StylusSideButtonAction.values)
-                      DropdownMenuItem(
-                        value: a,
-                        child: Text(a.labelAr),
-                      ),
+                      DropdownMenuItem(value: a, child: Text(a.labelAr)),
                   ],
                   onChanged: (v) {
                     if (v != null) stylus.setSideButtonAction(v);
@@ -176,9 +163,8 @@ class StylusSettingsPanel extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 6),
 
-        // Switches for hover reticle & pressure
         _switchRow(
           label: 'مؤشر التحويم قبل اللمس (Hover)',
           value: stylus.showHoverReticle,
@@ -190,7 +176,6 @@ class StylusSettingsPanel extends StatelessWidget {
           onChanged: stylus.setPressureAffectsStroke,
         ),
 
-        // Smoothing slider for freehand curve fitting
         const SizedBox(height: 4),
         Row(
           children: [
@@ -211,7 +196,7 @@ class StylusSettingsPanel extends StatelessWidget {
               '${(stylus.pathSmoothing * 100).round()}%',
               style: const TextStyle(
                 fontSize: 11,
-                color: ParadoxColors.accentCyan,
+                color: ParadoxColors.textPrimary,
                 fontFeatures: [FontFeature.tabularFigures()],
               ),
             ),
@@ -221,34 +206,37 @@ class StylusSettingsPanel extends StatelessWidget {
           value: stylus.pathSmoothing,
           min: 0.0,
           max: 1.0,
-          activeColor: ParadoxColors.accentCyan,
           onChanged: stylus.setPathSmoothing,
         ),
 
-        // Live Stylus Telemetry HUD
-        Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: ParadoxColors.bgElevated,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: ParadoxColors.borderSubtle),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              _telemetryItem('الإدخال', stylus.lastDeviceKind.name),
-              _telemetryItem(
-                'الضغط',
-                '${(stylus.lastPressure * 100).round()}%',
+        ValueListenableBuilder<int>(
+          valueListenable: stylus.hoverTick,
+          builder: (_, _, _) {
+            return Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: ParadoxColors.bgElevated,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: ParadoxColors.borderSubtle),
               ),
-              _telemetryItem(
-                'التحويم',
-                stylus.isHovering
-                    ? '${stylus.hoverStagePosition.x.round()}, ${stylus.hoverStagePosition.y.round()}'
-                    : '—',
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  _telemetryItem('الإدخال', stylus.lastDeviceKind.name),
+                  _telemetryItem(
+                    'الضغط',
+                    '${(stylus.lastPressure * 100).round()}%',
+                  ),
+                  _telemetryItem(
+                    'التحويم',
+                    stylus.isHovering
+                        ? '${stylus.hoverStagePosition.x.round()}, ${stylus.hoverStagePosition.y.round()}'
+                        : '—',
+                  ),
+                ],
               ),
-            ],
-          ),
+            );
+          },
         ),
       ],
     );
@@ -272,7 +260,7 @@ class StylusSettingsPanel extends StatelessWidget {
           ),
         ),
         Transform.scale(
-          scale: 0.78,
+          scale: 0.76,
           child: Switch(value: value, onChanged: onChanged),
         ),
       ],

@@ -554,4 +554,179 @@ class ParadoxProject {
       },
     );
   }
+
+  /// Creates a clean blank 2.5D project ready for custom tablet/stylus work.
+  factory ParadoxProject.createBlankProject({
+    String? id,
+    String name = 'مشروع جديد',
+    int stageWidth = 1280,
+    int stageHeight = 720,
+    int fps = 30,
+    double duration = 8.0,
+  }) {
+    final uniqueId = id ?? 'proj_${DateTime.now().millisecondsSinceEpoch}';
+    return ParadoxProject(
+      id: uniqueId,
+      name: name,
+      description: 'مشهد 2.5D فارغ',
+      stageWidth: stageWidth,
+      stageHeight: stageHeight,
+      fps: fps,
+      duration: duration,
+      backgroundColorValue: 0xFF0A0A0A,
+      assets: const [
+        MediaAsset(
+          id: 'asset_crystal_starter',
+          name: 'عنصر أساسي',
+          type: MediaAssetType.image,
+          proceduralPreset: 'floating_crystal',
+          width: 320,
+          height: 320,
+          tags: ['أساسي'],
+        ),
+        MediaAsset(
+          id: 'asset_audio_starter',
+          name: 'صوت محيطي',
+          type: MediaAssetType.audio,
+          proceduralPreset: 'ambient_pad_wav',
+          durationSeconds: 6.0,
+          tags: ['صوت'],
+        ),
+      ],
+      layers: [
+        ImageLayer(
+          id: 'layer_1',
+          name: 'طبقة 1',
+          assetId: 'asset_crystal_starter',
+          width: 240,
+          height: 240,
+          startTime: 0.0,
+          endTime: duration,
+          accentColorValue: 0xFF9E9E9E,
+          baseTransform: const Transform25D(x: 0, y: 0, z: 0),
+        ),
+      ],
+      audioTracks: const [
+        AudioTrack(
+          id: 'audio_track_1',
+          name: 'مسار الصوت 1',
+          volume: 0.85,
+          colorValue: 0xFFA3B1C2,
+        ),
+      ],
+      metadata: const {
+        'author': 'Paradox Studio',
+        'aiReady': true,
+      },
+    );
+  }
+
+  /// Creates a sleek 3-layer minimalist 2.5D Parallax showcase template.
+  factory ParadoxProject.createParallaxStageTemplate({
+    String? id,
+    String name = 'قالب بارالاكس سريع',
+  }) {
+    final uniqueId = id ?? 'proj_${DateTime.now().millisecondsSinceEpoch}';
+    return ParadoxProject(
+      id: uniqueId,
+      name: name,
+      description: 'قالب 3 طبقات بعمق Z جاهز للتحريك بالقلم أو الذكاء الاصطناعي',
+      stageWidth: 1280,
+      stageHeight: 720,
+      fps: 30,
+      duration: 6.0,
+      backgroundColorValue: 0xFF0A0A0A,
+      assets: const [
+        MediaAsset(
+          id: 'tpl_bg',
+          name: 'خلفية جبال',
+          type: MediaAssetType.image,
+          proceduralPreset: 'distant_mountains',
+          width: 1520,
+          height: 520,
+        ),
+        MediaAsset(
+          id: 'tpl_arch',
+          name: 'بوابة وسطى',
+          type: MediaAssetType.image,
+          proceduralPreset: 'geometric_arch',
+          width: 440,
+          height: 480,
+        ),
+        MediaAsset(
+          id: 'tpl_crystal',
+          name: 'عنصر أمامي',
+          type: MediaAssetType.image,
+          proceduralPreset: 'floating_crystal',
+          width: 220,
+          height: 260,
+        ),
+      ],
+      camera: const Camera25D(
+        focalLength: 860,
+        tracks: {
+          CameraProperty.x: [
+            ScalarKeyframe(
+              id: 'tpl_cx0',
+              time: 0.0,
+              value: -65,
+              easing: CubicBezierEasing.cinematic,
+            ),
+            ScalarKeyframe(
+              id: 'tpl_cx1',
+              time: 3.0,
+              value: 65,
+              easing: CubicBezierEasing.cinematic,
+            ),
+            ScalarKeyframe(
+              id: 'tpl_cx2',
+              time: 6.0,
+              value: -65,
+              easing: CubicBezierEasing.cinematic,
+            ),
+          ],
+        },
+      ),
+      layers: const [
+        ImageLayer(
+          id: 'tpl_layer_bg',
+          name: 'الخلفية البعيدة',
+          assetId: 'tpl_bg',
+          width: 1580,
+          height: 540,
+          endTime: 6.0,
+          accentColorValue: 0xFF787878,
+          baseTransform: Transform25D(x: 0, y: 150, z: -280),
+        ),
+        ImageLayer(
+          id: 'tpl_layer_mid',
+          name: 'البوابة الوسطى',
+          assetId: 'tpl_arch',
+          width: 400,
+          height: 450,
+          endTime: 6.0,
+          accentColorValue: 0xFFA3A3A3,
+          baseTransform: Transform25D(x: 0, y: 40, z: -30),
+        ),
+        ImageLayer(
+          id: 'tpl_layer_fg',
+          name: 'العنصر الأمامي',
+          assetId: 'tpl_crystal',
+          width: 190,
+          height: 230,
+          endTime: 6.0,
+          accentColorValue: 0xFFD4D4D4,
+          baseTransform: Transform25D(x: 0, y: -20, z: 140),
+        ),
+      ],
+      audioTracks: const [
+        AudioTrack(
+          id: 'tpl_audio_1',
+          name: 'مسار صوتي',
+          colorValue: 0xFFA3B1C2,
+        ),
+      ],
+    );
+  }
 }
+

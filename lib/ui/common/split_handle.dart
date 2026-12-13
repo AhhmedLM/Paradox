@@ -2,8 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme/paradox_theme.dart';
 
-/// Stylus- and touch-friendly draggable splitter handle used between the
-/// Viewport and Timeline (and between sidebar panels).
+/// Minimal flat Samsung Studio-style pill splitter handle between panes.
 class SplitHandle extends StatefulWidget {
   const SplitHandle({
     super.key,
@@ -13,9 +12,6 @@ class SplitHandle extends StatefulWidget {
     this.label,
   });
 
-  /// [Axis.horizontal] creates a horizontal bar (drags vertically to resize
-  /// top/bottom panes). [Axis.vertical] creates a vertical bar (drags
-  /// horizontally to resize left/right panes).
   final Axis axis;
   final ValueChanged<double> onDelta;
   final VoidCallback? onDoubleTap;
@@ -62,48 +58,28 @@ class _SplitHandleState extends State<SplitHandle> {
             ? (_) => setState(() => _dragging = false)
             : null,
         child: Container(
-          height: isHorizontalBar ? 14 : double.infinity,
-          width: isHorizontalBar ? double.infinity : 10,
-          color: active
-              ? ParadoxColors.accentBlue.withValues(alpha: 0.14)
-              : ParadoxColors.bgDeep,
+          height: isHorizontalBar ? 12 : double.infinity,
+          width: isHorizontalBar ? double.infinity : 8,
+          color: ParadoxColors.bgBlack,
           alignment: Alignment.center,
           child: isHorizontalBar
-              ? Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Container(
-                      width: 54,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: active
-                            ? ParadoxColors.accentBlue
-                            : ParadoxColors.borderActive,
-                        borderRadius: BorderRadius.circular(99),
-                      ),
-                    ),
-                    if (widget.label != null) ...[
-                      const SizedBox(width: 8),
-                      Text(
-                        widget.label!,
-                        style: TextStyle(
-                          fontSize: 9.5,
-                          color: active
-                              ? ParadoxColors.accentBlue
-                              : ParadoxColors.textMuted,
-                          letterSpacing: 0,
-                        ),
-                      ),
-                    ],
-                  ],
-                )
-              : Container(
-                  width: 3,
-                  height: 44,
+              ? Container(
+                  width: active ? 46 : 34,
+                  height: 3.2,
                   decoration: BoxDecoration(
                     color: active
-                        ? ParadoxColors.accentBlue
+                        ? ParadoxColors.textSecondary
                         : ParadoxColors.borderActive,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                )
+              : Container(
+                  width: 2.5,
+                  height: active ? 42 : 30,
+                  decoration: BoxDecoration(
+                    color: active
+                        ? ParadoxColors.textSecondary
+                        : ParadoxColors.borderSubtle,
                     borderRadius: BorderRadius.circular(99),
                   ),
                 ),

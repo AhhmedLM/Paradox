@@ -10,7 +10,8 @@ import '../timeline/waveform_painter.dart';
 
 enum _BrowserTab { images, audio, files }
 
-/// Region 2 (Top-Left): Media, Images, Audio, and Project File Browser.
+/// Region 2 (Top-Left): Flat monochrome Media, Image, Audio, and Layer/File
+/// Browser with [RepaintBoundary] thumbnails for butter-smooth scrolling.
 class MediaBrowserPanel extends StatefulWidget {
   const MediaBrowserPanel({
     super.key,
@@ -31,14 +32,12 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: const BoxDecoration(
-        color: ParadoxColors.bgSurface,
-      ),
+      color: ParadoxColors.bgSurface,
       child: Column(
         children: [
-          // Header
+          // Clean monochrome header
           Container(
-            height: 38,
+            height: 36,
             padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: const BoxDecoration(
               color: ParadoxColors.bgElevated,
@@ -48,19 +47,13 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
             ),
             child: Row(
               children: [
-                const Icon(
-                  Icons.perm_media_rounded,
-                  size: 15,
-                  color: ParadoxColors.accentBlue,
-                ),
-                const SizedBox(width: 6),
                 const Expanded(
                   child: Text(
                     'الميديا والملفات',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 12.5,
+                      fontSize: 12,
                       fontWeight: FontWeight.w600,
                       color: ParadoxColors.textPrimary,
                       letterSpacing: 0,
@@ -68,20 +61,19 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
                   ),
                 ),
                 _iconAction(
-                  icon: Icons.add_photo_alternate_rounded,
-                  tooltip: 'استيراد صورة من التابلت',
+                  icon: Icons.add_photo_alternate_outlined,
+                  tooltip: 'استيراد صورة',
                   onTap: _studio.importImageFromDevice,
                 ),
                 const SizedBox(width: 4),
                 _iconAction(
-                  icon: Icons.audio_file_rounded,
-                  tooltip: 'استيراد ملف صوتي',
+                  icon: Icons.audio_file_outlined,
+                  tooltip: 'استيراد صوت',
                   onTap: _studio.importAudioFromDevice,
                 ),
                 const SizedBox(width: 4),
                 PopupMenuButton<String>(
-                  tooltip: 'إضافة عنصر 2.5D جاهز',
-                  color: ParadoxColors.bgElevated,
+                  tooltip: 'إضافة عنصر 2.5D',
                   padding: EdgeInsets.zero,
                   onSelected: (preset) {
                     final label = SampleAssetsGenerator
@@ -97,7 +89,7 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
                     final newId = res.data['layerId'] as String?;
                     if (newId != null) _studio.selectLayer(newId);
                   },
-                  itemBuilder: (ctx) => [
+                  itemBuilder: (_) => [
                     for (final entry in SampleAssetsGenerator
                         .proceduralImagePresetsAr.entries)
                       PopupMenuItem<String>(
@@ -113,16 +105,13 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
                     width: 26,
                     height: 26,
                     decoration: BoxDecoration(
-                      color: ParadoxColors.accentBlue.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: ParadoxColors.accentBlue.withValues(alpha: 0.4),
-                      ),
+                      color: ParadoxColors.bgInteractive,
+                      borderRadius: BorderRadius.circular(7),
                     ),
                     child: const Icon(
-                      Icons.auto_awesome_rounded,
-                      size: 14,
-                      color: ParadoxColors.accentBlue,
+                      Icons.add_rounded,
+                      size: 16,
+                      color: ParadoxColors.textPrimary,
                     ),
                   ),
                 ),
@@ -130,11 +119,11 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
             ),
           ),
 
-          // Segmented filter tabs
+          // Monochrome Samsung pill segmented tabs
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
             child: Container(
-              height: 30,
+              height: 29,
               padding: const EdgeInsets.all(2),
               decoration: BoxDecoration(
                 color: ParadoxColors.bgDeep,
@@ -143,15 +132,15 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
               ),
               child: Row(
                 children: [
-                  _segTab(_BrowserTab.images, 'الصور', Icons.image_rounded),
-                  _segTab(_BrowserTab.audio, 'الصوتيات', Icons.graphic_eq_rounded),
-                  _segTab(_BrowserTab.files, 'الملفات', Icons.folder_rounded),
+                  _segTab(_BrowserTab.images, 'الصور'),
+                  _segTab(_BrowserTab.audio, 'الصوتيات'),
+                  _segTab(_BrowserTab.files, 'الملفات'),
                 ],
               ),
             ),
           ),
 
-          // Content area
+          // Content
           Expanded(
             child: switch (_tab) {
               _BrowserTab.images => _buildImagesGrid(),
@@ -164,44 +153,29 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
     );
   }
 
-  Widget _segTab(_BrowserTab tab, String label, IconData icon) {
+  Widget _segTab(_BrowserTab tab, String label) {
     final active = _tab == tab;
     return Expanded(
       child: GestureDetector(
         onTap: () => setState(() => _tab = tab),
         child: Container(
           decoration: BoxDecoration(
-            color: active ? ParadoxColors.bgInteractive : Colors.transparent,
+            color: active ? ParadoxColors.bgHover : Colors.transparent,
             borderRadius: BorderRadius.circular(6),
           ),
           alignment: Alignment.center,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                icon,
-                size: 13,
-                color: active
-                    ? ParadoxColors.accentBlue
-                    : ParadoxColors.textMuted,
-              ),
-              const SizedBox(width: 4),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                    color: active
-                        ? ParadoxColors.textPrimary
-                        : ParadoxColors.textSecondary,
-                    letterSpacing: 0,
-                  ),
-                ),
-              ),
-            ],
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+              color: active
+                  ? ParadoxColors.textPrimary
+                  : ParadoxColors.textSecondary,
+              letterSpacing: 0,
+            ),
           ),
         ),
       ),
@@ -217,7 +191,7 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
       return Center(
         child: TextButton.icon(
           onPressed: _studio.importImageFromDevice,
-          icon: const Icon(Icons.add_photo_alternate_rounded),
+          icon: const Icon(Icons.add_photo_alternate_outlined),
           label: const Text('استيراد صورة جديدة'),
         ),
       );
@@ -229,18 +203,18 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
         crossAxisCount: 2,
         crossAxisSpacing: 6,
         mainAxisSpacing: 6,
-        childAspectRatio: 1.18,
+        childAspectRatio: 1.2,
       ),
       itemCount: images.length,
       itemBuilder: (context, index) {
         final asset = images[index];
         return InkWell(
           onTap: () => _studio.addImageAssetToStage(asset),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(9),
           child: Container(
             decoration: BoxDecoration(
               color: ParadoxColors.bgElevated,
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(9),
               border: Border.all(color: ParadoxColors.borderSubtle),
             ),
             child: Column(
@@ -249,29 +223,32 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
                 Expanded(
                   child: ClipRRect(
                     borderRadius: const BorderRadius.vertical(
-                      top: Radius.circular(7),
+                      top: Radius.circular(8),
                     ),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        _AssetThumbnail(asset: asset),
-                        Positioned(
-                          top: 4,
-                          left: 4,
-                          child: Container(
-                            padding: const EdgeInsets.all(3),
-                            decoration: BoxDecoration(
-                              color: ParadoxColors.bgDeep.withValues(alpha: 0.78),
-                              borderRadius: BorderRadius.circular(5),
-                            ),
-                            child: const Icon(
-                              Icons.add_rounded,
-                              size: 13,
-                              color: ParadoxColors.accentBlue,
+                    child: RepaintBoundary(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          _AssetThumbnail(asset: asset),
+                          Positioned(
+                            top: 4,
+                            left: 4,
+                            child: Container(
+                              padding: const EdgeInsets.all(2),
+                              decoration: BoxDecoration(
+                                color: ParadoxColors.bgBlack
+                                    .withValues(alpha: 0.7),
+                                borderRadius: BorderRadius.circular(5),
+                              ),
+                              child: const Icon(
+                                Icons.add_rounded,
+                                size: 12,
+                                color: ParadoxColors.textPrimary,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -313,15 +290,11 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
           return OutlinedButton.icon(
             onPressed: _studio.importAudioFromDevice,
             style: OutlinedButton.styleFrom(
-              foregroundColor: ParadoxColors.accentCyan,
-              side: BorderSide(
-                color: ParadoxColors.accentCyan.withValues(alpha: 0.4),
-              ),
               padding: const EdgeInsets.symmetric(vertical: 8),
             ),
-            icon: const Icon(Icons.upload_file_rounded, size: 15),
+            icon: const Icon(Icons.upload_file_outlined, size: 15),
             label: const Text(
-              'استيراد ملف صوتي (WAV / MP3)',
+              'استيراد ملف صوتي',
               style: TextStyle(fontSize: 11.5, letterSpacing: 0),
             ),
           );
@@ -332,10 +305,8 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
           padding: const EdgeInsets.all(8),
           decoration: BoxDecoration(
             color: ParadoxColors.bgElevated,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: ParadoxColors.accentCyan.withValues(alpha: 0.25),
-            ),
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: ParadoxColors.borderSubtle),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -344,7 +315,7 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
                 children: [
                   const Icon(
                     Icons.music_note_rounded,
-                    size: 14,
+                    size: 13,
                     color: ParadoxColors.accentCyan,
                   ),
                   const SizedBox(width: 5),
@@ -364,21 +335,23 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
                   Text(
                     '${asset.durationSeconds.toStringAsFixed(1)}ث',
                     style: const TextStyle(
-                      fontSize: 10.5,
-                      color: ParadoxColors.textSecondary,
+                      fontSize: 10,
+                      color: ParadoxColors.textMuted,
                       fontFeatures: [FontFeature.tabularFigures()],
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 6),
-              SizedBox(
-                height: 24,
-                width: double.infinity,
-                child: CustomPaint(
-                  painter: WaveformPainter(
-                    peaks: asset.waveformPeaks,
-                    color: ParadoxColors.accentCyan,
+              RepaintBoundary(
+                child: SizedBox(
+                  height: 22,
+                  width: double.infinity,
+                  child: CustomPaint(
+                    painter: WaveformPainter(
+                      peaks: asset.waveformPeaks,
+                      color: ParadoxColors.accentCyan,
+                    ),
                   ),
                 ),
               ),
@@ -400,7 +373,7 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
                           children: [
                             Icon(
                               Icons.play_arrow_rounded,
-                              size: 14,
+                              size: 13,
                               color: ParadoxColors.textPrimary,
                             ),
                             SizedBox(width: 3),
@@ -421,7 +394,7 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
                       child: Container(
                         padding: const EdgeInsets.symmetric(vertical: 4),
                         decoration: BoxDecoration(
-                          color: ParadoxColors.accentCyan.withValues(alpha: 0.18),
+                          color: ParadoxColors.bgHover,
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: const Row(
@@ -429,15 +402,15 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
                           children: [
                             Icon(
                               Icons.add_rounded,
-                              size: 14,
-                              color: ParadoxColors.accentCyan,
+                              size: 13,
+                              color: ParadoxColors.textPrimary,
                             ),
                             SizedBox(width: 3),
                             Text(
                               'للتايم لاين',
                               style: TextStyle(
                                 fontSize: 10.5,
-                                color: ParadoxColors.accentCyan,
+                                color: ParadoxColors.textPrimary,
                                 fontWeight: FontWeight.w600,
                                 letterSpacing: 0,
                               ),
@@ -460,19 +433,17 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
       children: [
-        // Project file actions
         Row(
           children: [
             Expanded(
               child: FilledButton.icon(
                 onPressed: _studio.saveCurrentProject,
                 style: FilledButton.styleFrom(
-                  backgroundColor: ParadoxColors.accentBlue,
                   padding: const EdgeInsets.symmetric(vertical: 7),
                 ),
-                icon: const Icon(Icons.save_rounded, size: 14),
+                icon: const Icon(Icons.save_outlined, size: 14),
                 label: const Text(
-                  'حفظ .paradox',
+                  'حفظ',
                   style: TextStyle(fontSize: 11, letterSpacing: 0),
                 ),
               ),
@@ -483,9 +454,8 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
                 onPressed: _studio.pickAndOpenProject,
                 style: OutlinedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(vertical: 7),
-                  side: const BorderSide(color: ParadoxColors.borderActive),
                 ),
-                icon: const Icon(Icons.folder_open_rounded, size: 14),
+                icon: const Icon(Icons.folder_open_outlined, size: 14),
                 label: const Text(
                   'فتح ملف',
                   style: TextStyle(fontSize: 11, letterSpacing: 0),
@@ -496,11 +466,11 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
         ),
         const SizedBox(height: 8),
         const Text(
-          'طبقات المشهد (حسب العمق 2.5D)',
+          'طبقات المشهد (حسب العمق Z)',
           style: TextStyle(
-            fontSize: 11,
+            fontSize: 10.5,
             fontWeight: FontWeight.w600,
-            color: ParadoxColors.textSecondary,
+            color: ParadoxColors.textMuted,
             letterSpacing: 0,
           ),
         ),
@@ -508,18 +478,18 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
         for (final layer in _studio.project.layers.reversed)
           InkWell(
             onTap: () => _studio.selectLayer(layer.id),
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: BorderRadius.circular(7),
             child: Container(
               margin: const EdgeInsets.only(bottom: 4),
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
               decoration: BoxDecoration(
                 color: _studio.selectedLayerId == layer.id
-                    ? ParadoxColors.accentBlue.withValues(alpha: 0.18)
+                    ? ParadoxColors.bgInteractive
                     : ParadoxColors.bgElevated,
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: BorderRadius.circular(7),
                 border: Border.all(
                   color: _studio.selectedLayerId == layer.id
-                      ? ParadoxColors.accentBlue
+                      ? ParadoxColors.borderStrong
                       : ParadoxColors.borderSubtle,
                 ),
               ),
@@ -528,20 +498,11 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
                   if (layer.parentId != null) ...[
                     const Icon(
                       Icons.subdirectory_arrow_left_rounded,
-                      size: 13,
-                      color: ParadoxColors.accentAmber,
+                      size: 12,
+                      color: ParadoxColors.textMuted,
                     ),
                     const SizedBox(width: 3),
                   ],
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: Color(layer.accentColorValue),
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
                   Expanded(
                     child: Text(
                       layer.name,
@@ -571,11 +532,11 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
         if (_studio.savedProjects.isNotEmpty) ...[
           const SizedBox(height: 8),
           const Text(
-            'المشاريع المحفوظة محلياً',
+            'المشاريع المحفوظة',
             style: TextStyle(
-              fontSize: 11,
+              fontSize: 10.5,
               fontWeight: FontWeight.w600,
-              color: ParadoxColors.textSecondary,
+              color: ParadoxColors.textMuted,
               letterSpacing: 0,
             ),
           ),
@@ -586,18 +547,18 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
               visualDensity: VisualDensity.compact,
               contentPadding: const EdgeInsets.symmetric(horizontal: 6),
               leading: const Icon(
-                Icons.description_rounded,
-                size: 16,
-                color: ParadoxColors.accentPurple,
+                Icons.description_outlined,
+                size: 15,
+                color: ParadoxColors.textSecondary,
               ),
               title: Text(
-                info.fileName,
+                info.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 11.5),
               ),
               subtitle: Text(
-                '${(info.sizeBytes / 1024).toStringAsFixed(1)} KB',
+                '${info.layerCount} طبقات • ${(info.sizeBytes / 1024).toStringAsFixed(1)} KB',
                 style: const TextStyle(
                   fontSize: 10,
                   color: ParadoxColors.textMuted,
@@ -619,13 +580,13 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
       message: tooltip,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(7),
         child: Container(
           width: 26,
           height: 26,
           decoration: BoxDecoration(
             color: ParadoxColors.bgInteractive,
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: BorderRadius.circular(7),
           ),
           child: Icon(icon, size: 14, color: ParadoxColors.textPrimary),
         ),
@@ -645,6 +606,7 @@ class _AssetThumbnail extends StatelessWidget {
       return Image.file(
         File(asset.filePath!),
         fit: BoxFit.cover,
+        cacheWidth: 220,
         errorBuilder: (_, _, _) => _proceduralThumb(),
       );
     }

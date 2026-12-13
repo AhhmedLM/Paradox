@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'app/home/home_projects_screen.dart';
 import 'app/theme/paradox_theme.dart';
 import 'app/workspace/studio_workspace_screen.dart';
 import 'state/studio_controller.dart';
@@ -8,7 +9,7 @@ import 'state/studio_controller.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Paradox is crafted primarily for Android Tablets in Landscape orientation.
+  // Paradox is crafted for Android Tablets in Landscape orientation.
   await SystemChrome.setPreferredOrientations(const [
     DeviceOrientation.landscapeLeft,
     DeviceOrientation.landscapeRight,
@@ -18,7 +19,7 @@ Future<void> main() async {
     const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
       statusBarIconBrightness: Brightness.light,
-      systemNavigationBarColor: ParadoxColors.bgDeep,
+      systemNavigationBarColor: ParadoxColors.bgBlack,
       systemNavigationBarIconBrightness: Brightness.light,
     ),
   );
@@ -30,9 +31,14 @@ class ParadoxApp extends StatefulWidget {
   const ParadoxApp({
     super.key,
     this.controller,
+    this.startInEditor = false,
   });
 
   final StudioController? controller;
+
+  /// Defaults to `false` so users land on the Samsung-style Home Projects
+  /// screen; tests can also pass `true` to jump straight into the editor.
+  final bool startInEditor;
 
   @override
   State<ParadoxApp> createState() => _ParadoxAppState();
@@ -41,12 +47,14 @@ class ParadoxApp extends StatefulWidget {
 class _ParadoxAppState extends State<ParadoxApp> {
   late final StudioController _controller;
   late final bool _ownsController;
+  late bool _inEditor;
 
   @override
   void initState() {
     super.initState();
     _ownsController = widget.controller == null;
     _controller = widget.controller ?? StudioController();
+    _inEditor = widget.startInEditor;
   }
 
   @override
@@ -60,7 +68,7 @@ class _ParadoxAppState extends State<ParadoxApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Paradox — استوديو الأنميشن 2.5D',
+      title: 'Paradox',
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.dark,
       darkTheme: ParadoxTheme.buildDarkTheme(),
@@ -77,7 +85,23 @@ class _ParadoxAppState extends State<ParadoxApp> {
           child: child ?? const SizedBox.shrink(),
         );
       },
-      home: StudioWorkspaceScreen(controller: _controller),
+      home: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 180),
+        child: _inEditor
+            ? StudioWorkspaceScreen(
+                key: const ValueKey('studio_editor'),
+                controller: _controller,
+                onNavigateHome: () {
+                  setState(() => _inEditor = false);
+                  _controller.refreshSavedProjects();
+                },
+              )
+            : HomeProjectsScreen(
+                key: const ValueKey('home_gallery'),
+                controller: _controller,
+                onOpenEditor: () => setState(() => _inEditor = true),
+              ),
+      ),
     );
   }
 }

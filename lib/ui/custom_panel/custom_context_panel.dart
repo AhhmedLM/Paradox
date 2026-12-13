@@ -7,8 +7,8 @@ import 'curve_editor_widget.dart';
 import 'properties_inspector.dart';
 import 'stylus_settings_panel.dart';
 
-/// Region 3 (Bottom-Left under Media Browser): Contextual «مخصص» area hosting
-/// Properties, Smooth Curves, AI Automation Console, and Stylus Ergonomics.
+/// Region 3 (Bottom-Left under Media Browser): Calm monochrome «مخصص»
+/// contextual panel hosting Properties, Smooth Curves, AI Console, and Stylus.
 class CustomContextPanel extends StatelessWidget {
   const CustomContextPanel({
     super.key,
@@ -25,7 +25,6 @@ class CustomContextPanel extends StatelessWidget {
       color: ParadoxColors.bgSurface,
       child: Column(
         children: [
-          // Header with contextual tab pills
           Container(
             height: 36,
             padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -40,47 +39,35 @@ class CustomContextPanel extends StatelessWidget {
                 const Text(
                   'مخصص',
                   style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: ParadoxColors.textSecondary,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: ParadoxColors.textMuted,
                     letterSpacing: 0,
                   ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Row(
-                    children: [
-                      _tabChip(
-                        CustomPanelTab.properties,
-                        Icons.tune_rounded,
-                        ParadoxColors.accentBlue,
-                      ),
-                      const SizedBox(width: 3),
-                      _tabChip(
-                        CustomPanelTab.curves,
-                        Icons.show_chart_rounded,
-                        ParadoxColors.accentCyan,
-                      ),
-                      const SizedBox(width: 3),
-                      _tabChip(
-                        CustomPanelTab.ai,
-                        Icons.auto_awesome_rounded,
-                        ParadoxColors.accentPurple,
-                      ),
-                      const SizedBox(width: 3),
-                      _tabChip(
-                        CustomPanelTab.stylus,
-                        Icons.draw_rounded,
-                        ParadoxColors.accentEmerald,
-                      ),
-                    ],
+                  child: Container(
+                    height: 26,
+                    padding: const EdgeInsets.all(2),
+                    decoration: BoxDecoration(
+                      color: ParadoxColors.bgDeep,
+                      borderRadius: BorderRadius.circular(7),
+                      border: Border.all(color: ParadoxColors.borderSubtle),
+                    ),
+                    child: Row(
+                      children: [
+                        _tabPill(CustomPanelTab.properties),
+                        _tabPill(CustomPanelTab.curves),
+                        _tabPill(CustomPanelTab.ai),
+                        _tabPill(CustomPanelTab.stylus),
+                      ],
+                    ),
                   ),
                 ),
               ],
             ),
           ),
-
-          // Active contextual content
           Expanded(
             child: switch (tab) {
               CustomPanelTab.properties =>
@@ -97,49 +84,29 @@ class CustomContextPanel extends StatelessWidget {
     );
   }
 
-  Widget _tabChip(CustomPanelTab target, IconData icon, Color accent) {
+  Widget _tabPill(CustomPanelTab target) {
     final active = controller.customTab == target;
     return Expanded(
-      child: InkWell(
+      child: GestureDetector(
         onTap: () => controller.setCustomTab(target),
-        borderRadius: BorderRadius.circular(6),
         child: Container(
-          height: 26,
-          padding: const EdgeInsets.symmetric(horizontal: 4),
+          alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: active
-                ? accent.withValues(alpha: 0.20)
-                : ParadoxColors.bgDeep.withValues(alpha: 0.7),
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(
-              color: active ? accent : ParadoxColors.borderSubtle,
-            ),
+            color: active ? ParadoxColors.bgHover : Colors.transparent,
+            borderRadius: BorderRadius.circular(5),
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                icon,
-                size: 12,
-                color: active ? accent : ParadoxColors.textMuted,
-              ),
-              const SizedBox(width: 3),
-              Flexible(
-                child: Text(
-                  target.labelAr,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                    color: active
-                        ? ParadoxColors.textPrimary
-                        : ParadoxColors.textSecondary,
-                    letterSpacing: 0,
-                  ),
-                ),
-              ),
-            ],
+          child: Text(
+            target.labelAr,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+              color: active
+                  ? ParadoxColors.textPrimary
+                  : ParadoxColors.textSecondary,
+              letterSpacing: 0,
+            ),
           ),
         ),
       ),

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../core/commands/command_engine.dart';
 import '../core/commands/command_result.dart';
@@ -30,26 +31,34 @@ enum CustomPanelTab {
   final String labelAr;
 }
 
-/// Central application controller uniting Paradox's 2.5D scene engine,
-/// unified CommandEngine, embedded AI HTTP/MCP server, audio synchronization,
-/// stylus ergonomics, project persistence, and PNG frame sequence exporter.
+/// High-performance central controller for Paradox.
+///
+/// Decouples 60–120fps playback & scrubbing ([playheadNotifier],
+/// [evaluatedSceneNotifier], [canvasRepaintNotifier]) from structural UI state
+/// ([ChangeNotifier]) so the Viewport, Playhead, and Timecode repaint smoothly
+/// without triggering full-screen widget tree rebuilds.
 class StudioController extends ChangeNotifier {
   StudioController({
     ParadoxProject? initialProject,
+    ProjectStorageService? storageService,
     bool autoStartAiServer = true,
     bool enableAudioPlayback = true,
+    this.autoSaveEnabled = true,
   }) : stylus = StylusController() {
-    storageService = ProjectStorageService();
-    exporterService = FrameExporterService(storageService: storageService);
+    this.storageService = storageService ?? ProjectStorageService();
+    exporterService = FrameExporterService(storageService: this.storageService);
     audioSyncService = AudioSyncService(enabled: enableAudioPlayback);
-    imageCache = AssetImageCache(onImageReady: (_) => notifyListeners());
+    imageCache = AssetImageCache(
+      onImageReady: (_) => _bumpCanvasRepaint(),
+    );
 
+    final startProj = initialProject ?? ParadoxProject.createDemoProject();
     commandEngine = CommandEngine(
-      initialProject: initialProject ?? ParadoxProject.createDemoProject(),
+      initialProject: startProj,
       onProjectChanged: _handleProjectChanged,
       onPlayheadCommand: _handlePlayheadCommand,
       onSelectionCommand: _handleSelectionCommand,
-      onLogAdded: (_) => notifyListeners(),
+      onLogAdded: (_) {},
     );
 
     aiServer = AiAutomationServer(
@@ -57,17 +66,17 @@ class StudioController extends ChangeNotifier {
       onStatusChanged: notifyListeners,
     );
 
-    stylus.addListener(notifyListeners);
+    stylus.addListener(_handleStylusChanged);
 
-    // Select the animated hero layer by default so curves & motion path shine immediately.
-    if (project.findLayer('layer_glider') != null) {
-      _selectedLayerId = 'layer_glider';
-    } else if (project.layers.isNotEmpty) {
-      _selectedLayerId = project.layers.first.id;
-    }
+    _selectDefaultLayerFor(startProj);
 
-    _recomputeEvaluatedScene();
-    refreshSavedProjects();
+    final initialScene = SceneEvaluator.evaluate(startProj, 0.0);
+    playheadNotifier = ValueNotifier<double>(0.0);
+    evaluatedSceneNotifier = ValueNotifier<EvaluatedScene>(initialScene);
+    isPlayingNotifier = ValueNotifier<bool>(false);
+    canvasRepaintNotifier = ValueNotifier<int>(0);
+
+    unawaited(_initializeLibrary());
 
     if (autoStartAiServer) {
       unawaited(startAiServer());
@@ -82,13 +91,19 @@ class StudioController extends ChangeNotifier {
   late final AssetImageCache imageCache;
   final StylusController stylus;
 
+  /// Fine-grained high-frequency notifiers (do NOT rebuild the full screen).
+  late final ValueNotifier<double> playheadNotifier;
+  late final ValueNotifier<EvaluatedScene> evaluatedSceneNotifier;
+  late final ValueNotifier<bool> isPlayingNotifier;
+  late final ValueNotifier<int> canvasRepaintNotifier;
+
   double _currentTime = 0.0;
   bool _isPlaying = false;
   bool _loop = true;
   bool _autoKeyframe = true;
   bool _showMotionPaths = true;
-  bool _showDepthGrid = true;
-  double _timelinePixelsPerSecond = 110.0;
+  bool _showDepthGrid = false;
+  double _timelinePixelsPerSecond = 105.0;
 
   String? _selectedLayerId;
   String? _selectedAudioTrackId;
@@ -97,21 +112,28 @@ class StudioController extends ChangeNotifier {
   AnimProperty _selectedCurveProperty = AnimProperty.x;
   CustomPanelTab _customTab = CustomPanelTab.properties;
 
-  late EvaluatedScene _evaluatedScene;
-  Timer? _playbackTimer;
-  DateTime? _lastTick;
+  Ticker? _playbackTicker;
+  Duration? _lastTickerElapsed;
+  DateTime _lastAudioSyncWall = DateTime.fromMillisecondsSinceEpoch(0);
 
   String? _currentFilePath;
+  bool _hasUnsavedChanges = false;
+  bool _isSaving = false;
+  DateTime? _lastSavedAt;
+  final bool autoSaveEnabled;
+  Timer? _autoSaveTimer;
+
   String? _statusBanner;
   bool _isExporting = false;
   int _exportDoneFrames = 0;
   int _exportTotalFrames = 0;
   bool _cancelExportRequested = false;
+  bool _libraryLoaded = false;
   List<SavedProjectInfo> _savedProjects = const [];
 
   // Getters
   ParadoxProject get project => commandEngine.project;
-  EvaluatedScene get evaluatedScene => _evaluatedScene;
+  EvaluatedScene get evaluatedScene => evaluatedSceneNotifier.value;
   double get currentTime => _currentTime;
   int get currentFrame => (_currentTime * project.fps).round();
   bool get isPlaying => _isPlaying;
@@ -129,10 +151,14 @@ class StudioController extends ChangeNotifier {
   CustomPanelTab get customTab => _customTab;
 
   String? get currentFilePath => _currentFilePath;
+  bool get hasUnsavedChanges => _hasUnsavedChanges;
+  bool get isSaving => _isSaving;
+  DateTime? get lastSavedAt => _lastSavedAt;
   String? get statusBanner => _statusBanner;
   bool get isExporting => _isExporting;
   int get exportDoneFrames => _exportDoneFrames;
   int get exportTotalFrames => _exportTotalFrames;
+  bool get libraryLoaded => _libraryLoaded;
   List<SavedProjectInfo> get savedProjects => _savedProjects;
 
   ImageLayer? get selectedLayer =>
@@ -140,11 +166,47 @@ class StudioController extends ChangeNotifier {
 
   EvaluatedLayer? get selectedEvaluatedLayer => _selectedLayerId == null
       ? null
-      : _evaluatedScene.layerById[_selectedLayerId!];
+      : evaluatedSceneNotifier.value.layerById[_selectedLayerId!];
 
   bool get canUndo => commandEngine.canUndo;
   bool get canRedo => commandEngine.canRedo;
   List<CommandLogEntry> get commandLogs => commandEngine.logs;
+
+  void _bumpCanvasRepaint() {
+    canvasRepaintNotifier.value = canvasRepaintNotifier.value + 1;
+  }
+
+  void _handleStylusChanged() {
+    _bumpCanvasRepaint();
+    notifyListeners();
+  }
+
+  void _selectDefaultLayerFor(ParadoxProject proj) {
+    if (proj.findLayer('layer_glider') != null) {
+      _selectedLayerId = 'layer_glider';
+    } else if (proj.layers.isNotEmpty) {
+      _selectedLayerId = proj.layers.last.id;
+    } else {
+      _selectedLayerId = null;
+    }
+    _cameraSelected = false;
+    _selectedAudioTrackId = null;
+    _selectedAudioClipId = null;
+  }
+
+  Future<void> _initializeLibrary() async {
+    await refreshSavedProjects();
+    // Seed a starter saved demo project on first launch so Home gallery is ready.
+    if (_savedProjects.isEmpty) {
+      try {
+        final demo = ParadoxProject.createDemoProject();
+        await storageService.saveProject(demo);
+        await refreshSavedProjects();
+      } catch (_) {}
+    }
+    _libraryLoaded = true;
+    notifyListeners();
+  }
 
   // --- Selection & Panel Controls ---
 
@@ -155,12 +217,14 @@ class StudioController extends ChangeNotifier {
   }
 
   void selectLayer(String? layerId) {
+    if (_selectedLayerId == layerId && !_cameraSelected) return;
     _selectedLayerId = layerId;
     _cameraSelected = false;
     if (layerId != null) {
       _selectedAudioTrackId = null;
       _selectedAudioClipId = null;
     }
+    _bumpCanvasRepaint();
     notifyListeners();
   }
 
@@ -170,74 +234,93 @@ class StudioController extends ChangeNotifier {
     _selectedAudioTrackId = null;
     _selectedAudioClipId = null;
     _customTab = CustomPanelTab.properties;
+    _bumpCanvasRepaint();
     notifyListeners();
   }
 
   void selectAudioClip(String trackId, String clipId) {
     _selectedAudioTrackId = trackId;
     _selectedAudioClipId = clipId;
+    _selectedLayerId = null;
     _cameraSelected = false;
+    _bumpCanvasRepaint();
     notifyListeners();
   }
 
   void selectAudioTrack(String trackId) {
     _selectedAudioTrackId = trackId;
     _selectedAudioClipId = null;
+    _selectedLayerId = null;
     _cameraSelected = false;
+    _bumpCanvasRepaint();
     notifyListeners();
   }
 
   void setSelectedCurveProperty(AnimProperty prop) {
+    if (_selectedCurveProperty == prop) return;
     _selectedCurveProperty = prop;
     notifyListeners();
   }
 
   void setAutoKeyframe(bool value) {
+    if (_autoKeyframe == value) return;
     _autoKeyframe = value;
     notifyListeners();
   }
 
   void setShowMotionPaths(bool value) {
+    if (_showMotionPaths == value) return;
     _showMotionPaths = value;
+    _bumpCanvasRepaint();
     notifyListeners();
   }
 
   void setShowDepthGrid(bool value) {
+    if (_showDepthGrid == value) return;
     _showDepthGrid = value;
+    _bumpCanvasRepaint();
     notifyListeners();
   }
 
   void setLoop(bool value) {
+    if (_loop == value) return;
     _loop = value;
     notifyListeners();
   }
 
   void setTimelineZoom(double pxPerSec) {
-    _timelinePixelsPerSecond = pxPerSec.clamp(45.0, 260.0);
+    final next = pxPerSec.clamp(45.0, 240.0);
+    if ((next - _timelinePixelsPerSecond).abs() < 0.2) return;
+    _timelinePixelsPerSecond = next;
     notifyListeners();
   }
 
-  void setStatusMessage(String message) {
+  void setStatusMessage(String? message) {
     _statusBanner = message;
     notifyListeners();
   }
 
-  // --- Playback & Timeline Scrubbing ---
+  // --- VSync-Aligned High-FPS Playback & Scrubbing ---
 
-  void seek(double timeSeconds) {
-    _currentTime = timeSeconds.clamp(0.0, project.duration);
+  /// Moves the playhead without rebuilding structural panels!
+  void seek(double timeSeconds, {bool notifyStructural = false}) {
+    final clamped = timeSeconds.clamp(0.0, project.duration);
+    _currentTime = clamped;
+    playheadNotifier.value = clamped;
     _recomputeEvaluatedScene();
     if (_isPlaying) {
       unawaited(
         audioSyncService.sync(
           project: project,
-          scene: _evaluatedScene,
+          scene: evaluatedSceneNotifier.value,
           isPlaying: true,
           forceSeek: true,
         ),
       );
     }
-    notifyListeners();
+    if (notifyStructural) {
+      notifyListeners();
+    }
   }
 
   void stepFrame(int deltaFrames) {
@@ -257,53 +340,56 @@ class StudioController extends ChangeNotifier {
     if (_isPlaying) return;
     if (_currentTime >= project.duration - 0.01) {
       _currentTime = 0.0;
+      playheadNotifier.value = 0.0;
     }
     _isPlaying = true;
-    _lastTick = DateTime.now();
+    isPlayingNotifier.value = true;
+    _lastTickerElapsed = null;
     _recomputeEvaluatedScene();
+
     unawaited(
       audioSyncService.sync(
         project: project,
-        scene: _evaluatedScene,
+        scene: evaluatedSceneNotifier.value,
         isPlaying: true,
         forceSeek: true,
       ),
     );
-    _playbackTimer?.cancel();
-    _playbackTimer = Timer.periodic(
-      const Duration(milliseconds: 16),
-      (_) => _onPlaybackTick(),
-    );
-    notifyListeners();
+
+    _playbackTicker?.dispose();
+    _playbackTicker = Ticker(_onVsyncTick)..start();
   }
 
   void pause() {
     if (!_isPlaying) return;
     _isPlaying = false;
-    _playbackTimer?.cancel();
-    _playbackTimer = null;
-    _lastTick = null;
+    isPlayingNotifier.value = false;
+    _playbackTicker?.stop();
+    _playbackTicker?.dispose();
+    _playbackTicker = null;
+    _lastTickerElapsed = null;
     unawaited(audioSyncService.pauseAll());
+    // Sync properties panel once playback stops
     notifyListeners();
   }
 
   void stop() {
     pause();
     _currentTime = 0.0;
+    playheadNotifier.value = 0.0;
     _recomputeEvaluatedScene();
     unawaited(audioSyncService.stopAll());
     notifyListeners();
   }
 
-  void _onPlaybackTick() {
+  void _onVsyncTick(Duration elapsed) {
     if (!_isPlaying) return;
-    final now = DateTime.now();
-    final dt = _lastTick == null
+    final dt = _lastTickerElapsed == null
         ? 0.016
-        : now.difference(_lastTick!).inMicroseconds / 1000000.0;
-    _lastTick = now;
+        : (elapsed - _lastTickerElapsed!).inMicroseconds / 1000000.0;
+    _lastTickerElapsed = elapsed;
 
-    var nextTime = _currentTime + dt.clamp(0.0, 0.1);
+    var nextTime = _currentTime + dt.clamp(0.0, 0.08);
     var looped = false;
     if (nextTime >= project.duration) {
       if (_loop) {
@@ -311,20 +397,31 @@ class StudioController extends ChangeNotifier {
         looped = true;
       } else {
         nextTime = project.duration;
+        _currentTime = nextTime;
+        playheadNotifier.value = nextTime;
+        _recomputeEvaluatedScene();
         pause();
+        return;
       }
     }
+
     _currentTime = nextTime;
+    playheadNotifier.value = nextTime;
     _recomputeEvaluatedScene();
-    unawaited(
-      audioSyncService.sync(
-        project: project,
-        scene: _evaluatedScene,
-        isPlaying: _isPlaying,
-        forceSeek: looped,
-      ),
-    );
-    notifyListeners();
+
+    // Throttle async audio drift checks (~6Hz instead of 60–120Hz)
+    final now = DateTime.now();
+    if (looped || now.difference(_lastAudioSyncWall).inMilliseconds >= 160) {
+      _lastAudioSyncWall = now;
+      unawaited(
+        audioSyncService.sync(
+          project: project,
+          scene: evaluatedSceneNotifier.value,
+          isPlaying: _isPlaying,
+          forceSeek: looped,
+        ),
+      );
+    }
   }
 
   // --- Unified Command Execution Helpers ---
@@ -334,6 +431,7 @@ class StudioController extends ChangeNotifier {
     Map<String, dynamic> params, {
     String source = 'ui',
     bool recordUndo = true,
+    bool lightweight = false,
   }) {
     final res = commandEngine.execute(
       type,
@@ -341,15 +439,16 @@ class StudioController extends ChangeNotifier {
       source: source,
       recordUndo: recordUndo,
     );
-    _statusBanner = res.message;
-    notifyListeners();
+    if (!lightweight) {
+      _statusBanner = res.message;
+      notifyListeners();
+    }
     return res;
   }
 
   CommandResult undo() => dispatch('undo', const {});
   CommandResult redo() => dispatch('redo', const {});
 
-  /// Parses and executes a raw JSON command or batch script from the AI Console.
   CommandResult executeRawJsonScript(String rawJson) {
     try {
       final decoded = jsonDecode(rawJson);
@@ -396,8 +495,6 @@ class StudioController extends ChangeNotifier {
     }
   }
 
-  /// Applies a stylus-drawn freehand stroke on the Viewport to the selected
-  /// layer as a silky-smooth Cubic Bézier spatial motion path.
   CommandResult applyStylusMotionStroke(List<StylusStrokeSample> samples) {
     final layer = selectedLayer;
     if (layer == null) {
@@ -409,7 +506,8 @@ class StudioController extends ChangeNotifier {
       );
     }
 
-    final remainingDur = (project.duration - _currentTime).clamp(1.2, project.duration);
+    final remainingDur =
+        (project.duration - _currentTime).clamp(1.2, project.duration);
     final fitted = PathFitter.fitStylusStroke(
       samples,
       startTime: _currentTime,
@@ -426,7 +524,8 @@ class StudioController extends ChangeNotifier {
       );
     }
 
-    final baseZ = selectedEvaluatedLayer?.localTransform.z ?? layer.baseTransform.z;
+    final baseZ =
+        selectedEvaluatedLayer?.localTransform.z ?? layer.baseTransform.z;
     final nodesJson = [
       for (final node in fitted)
         {
@@ -440,22 +539,18 @@ class StudioController extends ChangeNotifier {
 
     return dispatch(
       'set_motion_path',
-      {
-        'layerId': layer.id,
-        'nodes': nodesJson,
-      },
+      {'layerId': layer.id, 'nodes': nodesJson},
       source: 'stylus',
     );
   }
 
-  /// Updates a single layer property, automatically keying it at current time
-  /// if [autoKeyframe] is enabled or the track already has keyframes.
   void setLayerPropertyValue(
     String layerId,
     AnimProperty prop,
     double value, {
     String source = 'ui',
     bool recordUndo = true,
+    bool lightweight = false,
   }) {
     final layer = project.findLayer(layerId);
     if (layer == null || layer.locked) return;
@@ -471,6 +566,7 @@ class StudioController extends ChangeNotifier {
         },
         source: source,
         recordUndo: recordUndo,
+        lightweight: lightweight,
       );
     } else {
       dispatch(
@@ -478,11 +574,11 @@ class StudioController extends ChangeNotifier {
         {'layerId': layerId, prop.key: value},
         source: source,
         recordUndo: recordUndo,
+        lightweight: lightweight,
       );
     }
   }
 
-  /// Adds an image asset to the 2.5D stage as a new layer.
   void addImageAssetToStage(MediaAsset asset) {
     final res = dispatch(
       'add_layer',
@@ -503,7 +599,6 @@ class StudioController extends ChangeNotifier {
     }
   }
 
-  /// Places an audio asset onto the selected (or first) audio track at playhead.
   void addAudioAssetToTimeline(MediaAsset asset) {
     String? trackId = _selectedAudioTrackId ??
         (project.audioTracks.isNotEmpty ? project.audioTracks.first.id : null);
@@ -534,7 +629,6 @@ class StudioController extends ChangeNotifier {
     }
   }
 
-  /// Adds a quick keyframe for the selected layer's current 2.5D transform.
   void stampTransformKeyframesAtPlayhead() {
     final eval = selectedEvaluatedLayer;
     if (eval == null) return;
@@ -556,7 +650,6 @@ class StudioController extends ChangeNotifier {
     );
   }
 
-  /// Resolves the active easing curve for the Curve Editor in «مخصص».
   CubicBezierEasing getActiveEasingCurve() {
     final layer = selectedLayer;
     if (layer == null) return CubicBezierEasing.smooth;
@@ -609,38 +702,109 @@ class StudioController extends ChangeNotifier {
 
   Future<void> stopAiServer() => aiServer.stop();
 
-  // --- Storage, Import & Export ---
+  // --- Save, Home Library & Project Management ---
 
   Future<void> refreshSavedProjects() async {
     _savedProjects = await storageService.listSavedProjects();
     notifyListeners();
   }
 
-  Future<String?> saveCurrentProject() async {
+  /// Creates and saves a fresh project (blank or from template) and loads it
+  /// into the Studio editor.
+  Future<void> createAndOpenProject(ParadoxProject template) async {
+    pause();
+    _currentFilePath = null;
+    dispatch('load_project', {'project': template.toJson()}, recordUndo: false);
+    _selectDefaultLayerFor(project);
+    _currentTime = 0.0;
+    playheadNotifier.value = 0.0;
+    _recomputeEvaluatedScene();
+    await saveCurrentProject(generateThumbnail: true, silent: true);
+    _statusBanner = 'تم إنشاء المشروع «${project.name}»';
+    notifyListeners();
+  }
+
+  /// Saves the current project (plus a fast 320×180 thumbnail PNG for the
+  /// Home Screen gallery).
+  Future<String?> saveCurrentProject({
+    bool generateThumbnail = true,
+    bool silent = false,
+  }) async {
+    if (_isSaving) return _currentFilePath;
+    _isSaving = true;
+    if (!silent) notifyListeners();
     try {
-      final path = await storageService.saveProject(
+      List<int>? thumbBytes;
+      if (generateThumbnail) {
+        try {
+          thumbBytes = await exporterService.renderFramePngBytes(
+            project: project,
+            timeSeconds: _currentTime,
+            imageCache: imageCache,
+            scale: 0.25,
+          );
+        } catch (_) {
+          // Thumbnail rendering is optional (e.g. headless environments)
+        }
+      }
+
+      final info = await storageService.saveProject(
         project,
         customFilePath: _currentFilePath,
+        thumbnailPngBytes: thumbBytes,
       );
-      _currentFilePath = path;
-      _statusBanner = 'تم حفظ المشروع بنجاح في $path';
+      _currentFilePath = info.filePath;
+      _hasUnsavedChanges = false;
+      _lastSavedAt = DateTime.now();
+      if (!silent) {
+        _statusBanner = 'تم الحفظ بنجاح';
+      }
       await refreshSavedProjects();
-      notifyListeners();
-      return path;
+      return info.filePath;
     } catch (e) {
-      _statusBanner = 'تعذر حفظ المشروع: $e';
-      notifyListeners();
+      if (!silent) {
+        _statusBanner = 'تعذر حفظ المشروع: $e';
+      }
       return null;
+    } finally {
+      _isSaving = false;
+      notifyListeners();
+    }
+  }
+
+  /// Saves a duplicate copy under a new title and switches to it.
+  Future<String?> saveProjectAs(String newName) async {
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty) return null;
+    final newId = 'proj_${DateTime.now().millisecondsSinceEpoch}';
+    final copy = project.copyWith(id: newId, name: trimmed);
+    _currentFilePath = null;
+    dispatch('load_project', {'project': copy.toJson()}, recordUndo: false);
+    return saveCurrentProject(generateThumbnail: true);
+  }
+
+  Future<void> renameCurrentProject(String newName) async {
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty || trimmed == project.name) return;
+    dispatch('update_project', {'name': trimmed});
+    if (_currentFilePath != null) {
+      await saveCurrentProject(generateThumbnail: false, silent: true);
     }
   }
 
   Future<bool> openProjectFile(String filePath) async {
     try {
+      pause();
       final loaded = await storageService.loadProjectFromFile(filePath);
       _currentFilePath = filePath;
-      dispatch('load_project', {'project': loaded.toJson()});
+      dispatch('load_project', {'project': loaded.toJson()}, recordUndo: false);
+      _selectDefaultLayerFor(project);
       _currentTime = 0.0;
+      playheadNotifier.value = 0.0;
+      _hasUnsavedChanges = false;
+      _lastSavedAt = DateTime.now();
       _recomputeEvaluatedScene();
+      _statusBanner = 'تم فتح «${loaded.name}»';
       notifyListeners();
       return true;
     } catch (e) {
@@ -654,10 +818,15 @@ class StudioController extends ChangeNotifier {
     try {
       final picked = await storageService.pickAndLoadProject();
       if (picked == null) return false;
-      _currentFilePath = picked.path;
-      dispatch('load_project', {'project': picked.project.toJson()});
+      pause();
+      _currentFilePath = null;
+      dispatch('load_project', {'project': picked.project.toJson()}, recordUndo: false);
+      _selectDefaultLayerFor(project);
       _currentTime = 0.0;
+      playheadNotifier.value = 0.0;
       _recomputeEvaluatedScene();
+      await saveCurrentProject(generateThumbnail: true, silent: true);
+      _statusBanner = 'تم استيراد «${picked.project.name}»';
       notifyListeners();
       return true;
     } catch (e) {
@@ -665,6 +834,42 @@ class StudioController extends ChangeNotifier {
       notifyListeners();
       return false;
     }
+  }
+
+  Future<void> toggleStarSavedProject(String filePath) async {
+    await storageService.toggleStar(filePath);
+    await refreshSavedProjects();
+  }
+
+  Future<void> renameSavedProject(String filePath, String newName) async {
+    await storageService.renameSavedProject(filePath, newName);
+    if (_currentFilePath == filePath) {
+      dispatch('update_project', {'name': newName}, recordUndo: false);
+    }
+    await refreshSavedProjects();
+  }
+
+  Future<void> duplicateSavedProject(String filePath) async {
+    await storageService.duplicateSavedProject(filePath);
+    await refreshSavedProjects();
+  }
+
+  Future<void> deleteSavedProject(String filePath) async {
+    await storageService.deleteSavedProject(filePath);
+    if (_currentFilePath == filePath) {
+      _currentFilePath = null;
+    }
+    await refreshSavedProjects();
+  }
+
+  void _scheduleAutoSave() {
+    if (!autoSaveEnabled || _currentFilePath == null) return;
+    _autoSaveTimer?.cancel();
+    _autoSaveTimer = Timer(const Duration(seconds: 3), () {
+      if (_hasUnsavedChanges && !_isSaving && _currentFilePath != null) {
+        unawaited(saveCurrentProject(generateThumbnail: false, silent: true));
+      }
+    });
   }
 
   Future<void> importImageFromDevice() async {
@@ -699,7 +904,7 @@ class StudioController extends ChangeNotifier {
         timeSeconds: _currentTime,
         imageCache: imageCache,
       );
-      _statusBanner = 'تم تصدير الإطار الحالي كصورة PNG: $path';
+      _statusBanner = 'تم تصدير الإطار الحالي: $path';
       notifyListeners();
       return path;
     } catch (e) {
@@ -735,7 +940,7 @@ class StudioController extends ChangeNotifier {
         isCancelled: () => _cancelExportRequested,
       );
       _statusBanner =
-          'تم تصدير ${result.frameCount} إطار PNG وحزمة المشروع إلى ${result.outputDirectory}';
+          'تم تصدير ${result.frameCount} إطار PNG بنجاح إلى ${result.outputDirectory}';
       return result;
     } catch (e) {
       _statusBanner = 'فشل التصدير: $e';
@@ -758,15 +963,17 @@ class StudioController extends ChangeNotifier {
     }
     if (_currentTime > next.duration) {
       _currentTime = next.duration;
+      playheadNotifier.value = _currentTime;
     }
+    _hasUnsavedChanges = true;
     _recomputeEvaluatedScene();
+    _scheduleAutoSave();
     aiServer.broadcastStateEvent('project_updated', {
       'projectId': next.id,
       'stateVersion': version,
       'layerCount': next.layers.length,
       'audioTrackCount': next.audioTracks.length,
     });
-    notifyListeners();
   }
 
   void _handlePlayheadCommand({double? time, bool? playing}) {
@@ -795,14 +1002,21 @@ class StudioController extends ChangeNotifier {
   }
 
   void _recomputeEvaluatedScene() {
-    _evaluatedScene = SceneEvaluator.evaluate(project, _currentTime);
+    evaluatedSceneNotifier.value = SceneEvaluator.evaluate(project, _currentTime);
+    _bumpCanvasRepaint();
   }
 
   @override
   void dispose() {
-    _playbackTimer?.cancel();
-    stylus.removeListener(notifyListeners);
+    _autoSaveTimer?.cancel();
+    _playbackTicker?.stop();
+    _playbackTicker?.dispose();
+    stylus.removeListener(_handleStylusChanged);
     stylus.dispose();
+    playheadNotifier.dispose();
+    evaluatedSceneNotifier.dispose();
+    isPlayingNotifier.dispose();
+    canvasRepaintNotifier.dispose();
     unawaited(aiServer.stop());
     unawaited(audioSyncService.dispose());
     imageCache.dispose();

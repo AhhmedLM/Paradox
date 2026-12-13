@@ -143,6 +143,8 @@ class StylusController extends ChangeNotifier {
     notifyListeners();
   }
 
+  final ValueNotifier<int> hoverTick = ValueNotifier<int>(0);
+
   void updateHover(PointerHoverEvent event, Vec2 stagePos) {
     if (isStylusKind(event.kind)) {
       _lastStylusSeen = DateTime.now();
@@ -152,13 +154,19 @@ class StylusController extends ChangeNotifier {
     _hoverLocalPosition = event.localPosition;
     _hoverStagePosition = stagePos;
     _lastTiltRad = event.tilt;
-    notifyListeners();
+    hoverTick.value = hoverTick.value + 1;
   }
 
   void clearHover() {
     if (!_isHovering) return;
     _isHovering = false;
-    notifyListeners();
+    hoverTick.value = hoverTick.value + 1;
+  }
+
+  @override
+  void dispose() {
+    hoverTick.dispose();
+    super.dispose();
   }
 
   void recordPointerTelemetry(PointerEvent event) {

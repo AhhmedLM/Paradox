@@ -14,9 +14,12 @@ import '../../state/studio_controller.dart';
 import '../../state/stylus_controller.dart';
 import 'scene_renderer.dart';
 
-/// Region 1 (Top-Right): Main 2.5D Viewport canvas optimized for Android Tablet
-/// Stylus (S-Pen) interaction, palm rejection, hover reticle, smooth Cubic
-/// Bézier motion path drawing, and interactive handle manipulation.
+/// Region 1 (Top-Right): High-FPS 2.5D Viewport canvas optimized for Android
+/// Tablet Stylus (S-Pen).
+///
+/// Uses [RepaintBoundary] + direct [CustomPainter.repaint] listenable so
+/// 60–120fps playback, scrubbing, and S-Pen hovering repaint ONLY the canvas
+/// without rebuilding any widgets. Zero glow, pure Samsung Studio monochrome.
 class ViewportPanel extends StatefulWidget {
   const ViewportPanel({
     super.key,
@@ -29,7 +32,16 @@ class ViewportPanel extends StatefulWidget {
   State<ViewportPanel> createState() => _ViewportPanelState();
 }
 
-enum _DragTargetKind { none, layerMove, pathNode, pathInHandle, pathOutHandle, drawPath, rotate3d, cameraPan }
+enum _DragTargetKind {
+  none,
+  layerMove,
+  pathNode,
+  pathInHandle,
+  pathOutHandle,
+  drawPath,
+  rotate3d,
+  cameraPan,
+}
 
 class _ViewportPanelState extends State<ViewportPanel> {
   double _viewZoom = 1.0;
@@ -46,20 +58,38 @@ class _ViewportPanelState extends State<ViewportPanel> {
   bool _sideButtonTempCamera = false;
 
   final List<StylusStrokeSample> _activeStroke = [];
+  final ValueNotifier<int> _strokeTick = ValueNotifier<int>(0);
   DateTime? _strokeStartTime;
+  late final Listenable _canvasRepaintListenable;
 
   StudioController get _studio => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _canvasRepaintListenable = Listenable.merge([
+      _studio.canvasRepaintNotifier,
+      _studio.stylus.hoverTick,
+      _strokeTick,
+    ]);
+  }
+
+  @override
+  void dispose() {
+    _strokeTick.dispose();
+    super.dispose();
+  }
 
   _StageViewportMetrics _computeMetrics(Size panelSize) {
     final stageW = _studio.project.stageWidth.toDouble();
     final stageH = _studio.project.stageHeight.toDouble();
-    final padW = math.max(120.0, panelSize.width - 36.0);
-    final padH = math.max(90.0, panelSize.height - 56.0);
+    final padW = math.max(120.0, panelSize.width - 28.0);
+    final padH = math.max(90.0, panelSize.height - 46.0);
     final fitScale = math.min(padW / stageW, padH / stageH) * _viewZoom;
     final drawW = stageW * fitScale;
     final drawH = stageH * fitScale;
     final left = (panelSize.width - drawW) * 0.5 + _viewPan.dx;
-    final top = (panelSize.height - drawH) * 0.5 + 10.0 + _viewPan.dy;
+    final top = (panelSize.height - drawH) * 0.5 + 8.0 + _viewPan.dy;
     return _StageViewportMetrics(
       stageRect: Rect.fromLTWH(left, top, drawW, drawH),
       scale: fitScale,
@@ -68,14 +98,12 @@ class _ViewportPanelState extends State<ViewportPanel> {
     );
   }
 
-  /// Converts panel-local coordinates to centered stage coordinates `(0,0)` at center.
   Vec2 _localToStageCentered(Offset local, _StageViewportMetrics m) {
     final sx = (local.dx - m.stageRect.left) / m.scale - m.stageWidth * 0.5;
     final sy = (local.dy - m.stageRect.top) / m.scale - m.stageHeight * 0.5;
     return Vec2(sx, sy);
   }
 
-  /// Converts centered stage coordinates into panel-local coordinates.
   Offset _stageCenteredToLocal(Vec2 stage, _StageViewportMetrics m) {
     return Offset(
       m.stageRect.left + (stage.x + m.stageWidth * 0.5) * m.scale,
@@ -91,7 +119,6 @@ class _ViewportPanelState extends State<ViewportPanel> {
   void _handlePointerDown(PointerDownEvent event, _StageViewportMetrics m) {
     _studio.stylus.recordPointerTelemetry(event);
 
-    // Track touch pointers for 2-finger tablet zoom/pan regardless of stylus-only mode.
     if (event.kind == PointerDeviceKind.touch) {
       _touchPointers[event.pointer] = event.localPosition;
       if (_touchPointers.length == 2) {
@@ -103,21 +130,22 @@ class _ViewportPanelState extends State<ViewportPanel> {
       }
     }
 
-    // Palm rejection gate!
     if (!_studio.stylus.shouldAcceptCanvasPointer(event)) {
       return;
     }
 
-    // Handle S-Pen inverted eraser end: clear selected layer's motion path
     if (event.kind == PointerDeviceKind.invertedStylus) {
       final sel = _studio.selectedLayer;
       if (sel != null && sel.motionPath.isNotEmpty) {
-        _studio.dispatch('clear_motion_path', {'layerId': sel.id}, source: 'stylus');
+        _studio.dispatch(
+          'clear_motion_path',
+          {'layerId': sel.id},
+          source: 'stylus',
+        );
       }
       return;
     }
 
-    // Handle S-Pen barrel side button press
     _sideButtonTempCamera = false;
     if (StylusController.isStylusKind(event.kind) &&
         StylusController.isSideButtonPressed(event.buttons)) {
@@ -166,7 +194,7 @@ class _ViewportPanelState extends State<ViewportPanel> {
           pressure: _studio.stylus.lastPressure,
         ),
       );
-      setState(() {});
+      _strokeTick.value++;
       return;
     }
 
@@ -176,9 +204,10 @@ class _ViewportPanelState extends State<ViewportPanel> {
       return;
     }
 
-    // Select & Transform mode: first check motion path handles/nodes of selected layer
     final selLayer = _studio.selectedLayer;
-    if (selLayer != null && _studio.showMotionPaths && selLayer.motionPath.isNotEmpty) {
+    if (selLayer != null &&
+        _studio.showMotionPaths &&
+        selLayer.motionPath.isNotEmpty) {
       final pathHit = _hitTestMotionPath(selLayer, event.localPosition, m);
       if (pathHit != null) {
         _dragKind = pathHit.kind;
@@ -187,7 +216,6 @@ class _ViewportPanelState extends State<ViewportPanel> {
       }
     }
 
-    // Next hit-test layers front-to-back
     _hitTestAndSelectLayer(event.localPosition, m);
     if (_studio.selectedLayer != null && !_studio.selectedLayer!.locked) {
       _dragKind = _DragTargetKind.layerMove;
@@ -204,8 +232,9 @@ class _ViewportPanelState extends State<ViewportPanel> {
         final pts = _touchPointers.values.toList();
         final dist = (pts[0] - pts[1]).distance;
         setState(() {
-          _viewZoom = (_pinchStartZoom * (dist / math.max(10.0, _pinchStartDist!)))
-              .clamp(0.45, 3.0);
+          _viewZoom =
+              (_pinchStartZoom * (dist / math.max(10.0, _pinchStartDist!)))
+                  .clamp(0.45, 3.0);
           _viewPan += event.delta * 0.5;
         });
         return;
@@ -227,7 +256,8 @@ class _ViewportPanelState extends State<ViewportPanel> {
         final worldPos = _stageToWorldXY(stagePos, selZ);
         final elapsed = _strokeStartTime == null
             ? 0.0
-            : DateTime.now().difference(_strokeStartTime!).inMilliseconds / 1000.0;
+            : DateTime.now().difference(_strokeStartTime!).inMilliseconds /
+                1000.0;
         _activeStroke.add(
           StylusStrokeSample(
             position: worldPos,
@@ -235,19 +265,17 @@ class _ViewportPanelState extends State<ViewportPanel> {
             pressure: _studio.stylus.lastPressure,
           ),
         );
-        setState(() {});
+        _strokeTick.value++;
         break;
 
       case _DragTargetKind.cameraPan:
         final cam = _studio.evaluatedScene.camera;
         _studio.dispatch(
           'update_camera',
-          {
-            'x': cam.x - stageDelta.x,
-            'y': cam.y - stageDelta.y,
-          },
+          {'x': cam.x - stageDelta.x, 'y': cam.y - stageDelta.y},
           source: 'stylus',
           recordUndo: false,
+          lightweight: true,
         );
         break;
 
@@ -260,7 +288,6 @@ class _ViewportPanelState extends State<ViewportPanel> {
         );
         final t = eval.localTransform;
         if (eval.layer.motionPath.isNotEmpty) {
-          // Shift nearest path node when layer uses a spatial motion path
           final nearestIdx = _findNearestPathNodeIndex(
             eval.layer.motionPath,
             _studio.currentTime,
@@ -276,6 +303,7 @@ class _ViewportPanelState extends State<ViewportPanel> {
             },
             source: 'stylus',
             recordUndo: false,
+            lightweight: true,
           );
         } else {
           _studio.setLayerPropertyValue(
@@ -284,6 +312,7 @@ class _ViewportPanelState extends State<ViewportPanel> {
             t.x + worldDelta.x,
             source: 'stylus',
             recordUndo: false,
+            lightweight: true,
           );
           _studio.setLayerPropertyValue(
             eval.layer.id,
@@ -291,6 +320,7 @@ class _ViewportPanelState extends State<ViewportPanel> {
             t.y + worldDelta.y,
             source: 'stylus',
             recordUndo: false,
+            lightweight: true,
           );
         }
         break;
@@ -305,6 +335,7 @@ class _ViewportPanelState extends State<ViewportPanel> {
           (t.rotYDeg + deltaLocal.dx * 0.45).clamp(-85.0, 85.0),
           source: 'stylus',
           recordUndo: false,
+          lightweight: true,
         );
         _studio.setLayerPropertyValue(
           eval.layer.id,
@@ -312,6 +343,7 @@ class _ViewportPanelState extends State<ViewportPanel> {
           (t.rotXDeg - deltaLocal.dy * 0.45).clamp(-85.0, 85.0),
           source: 'stylus',
           recordUndo: false,
+          lightweight: true,
         );
         break;
 
@@ -340,6 +372,7 @@ class _ViewportPanelState extends State<ViewportPanel> {
             },
             source: 'stylus',
             recordUndo: false,
+            lightweight: true,
           );
         } else if (_dragKind == _DragTargetKind.pathInHandle) {
           final nextIn = Vec3(
@@ -356,6 +389,7 @@ class _ViewportPanelState extends State<ViewportPanel> {
             },
             source: 'stylus',
             recordUndo: false,
+            lightweight: true,
           );
         } else {
           final nextOut = Vec3(
@@ -372,6 +406,7 @@ class _ViewportPanelState extends State<ViewportPanel> {
             },
             source: 'stylus',
             recordUndo: false,
+            lightweight: true,
           );
         }
         break;
@@ -389,8 +424,15 @@ class _ViewportPanelState extends State<ViewportPanel> {
 
     if (event.pointer != _activePointerId) return;
 
-    if (_dragKind == _DragTargetKind.drawPath && _activeStroke.length >= 2) {
-      _studio.applyStylusMotionStroke(List<StylusStrokeSample>.from(_activeStroke));
+    final endedDrag = _dragKind;
+    if (endedDrag == _DragTargetKind.drawPath && _activeStroke.length >= 2) {
+      _studio.applyStylusMotionStroke(
+        List<StylusStrokeSample>.from(_activeStroke),
+      );
+    } else if (endedDrag != _DragTargetKind.none &&
+        endedDrag != _DragTargetKind.drawPath) {
+      // Refresh inspector once drag completes
+      _studio.setStatusMessage(null);
     }
 
     _cancelActiveDrag();
@@ -403,7 +445,7 @@ class _ViewportPanelState extends State<ViewportPanel> {
     _sideButtonTempCamera = false;
     if (_activeStroke.isNotEmpty) {
       _activeStroke.clear();
-      setState(() {});
+      _strokeTick.value++;
     }
   }
 
@@ -415,13 +457,14 @@ class _ViewportPanelState extends State<ViewportPanel> {
 
   void _hitTestAndSelectLayer(Offset localPos, _StageViewportMetrics m) {
     final stagePos = _localToStageCentered(localPos, m);
-    // Iterate front-to-back so foreground layers receive hits first
     for (final eval in _studio.evaluatedScene.layersBackToFront.reversed) {
       if (eval.layer.locked) continue;
       final center = eval.projectedCenter.stagePosition;
       final pScale = eval.projectedCenter.perspectiveScale;
-      final halfW = eval.layer.width * eval.localTransform.scaleX.abs() * pScale * 0.5;
-      final halfH = eval.layer.height * eval.localTransform.scaleY.abs() * pScale * 0.5;
+      final halfW =
+          eval.layer.width * eval.localTransform.scaleX.abs() * pScale * 0.5;
+      final halfH =
+          eval.layer.height * eval.localTransform.scaleY.abs() * pScale * 0.5;
       final hitRect = Rect.fromCenter(
         center: Offset(center.x, center.y),
         width: math.max(64.0, halfW * 2),
@@ -434,7 +477,7 @@ class _ViewportPanelState extends State<ViewportPanel> {
     }
   }
 
-  ({ _DragTargetKind kind, int nodeIndex })? _hitTestMotionPath(
+  ({_DragTargetKind kind, int nodeIndex})? _hitTestMotionPath(
     ImageLayer layer,
     Offset localPos,
     _StageViewportMetrics m,
@@ -447,14 +490,16 @@ class _ViewportPanelState extends State<ViewportPanel> {
         cam.projectWorldPoint(node.position + node.outHandle).stagePosition,
         m,
       );
-      if (node.outHandle.length > 1.0 && (outPt - localPos).distance <= hitRadius) {
+      if (node.outHandle.length > 1.0 &&
+          (outPt - localPos).distance <= hitRadius) {
         return (kind: _DragTargetKind.pathOutHandle, nodeIndex: i);
       }
       final inPt = _stageCenteredToLocal(
         cam.projectWorldPoint(node.position + node.inHandle).stagePosition,
         m,
       );
-      if (node.inHandle.length > 1.0 && (inPt - localPos).distance <= hitRadius) {
+      if (node.inHandle.length > 1.0 &&
+          (inPt - localPos).distance <= hitRadius) {
         return (kind: _DragTargetKind.pathInHandle, nodeIndex: i);
       }
       final anchorPt = _stageCenteredToLocal(
@@ -484,7 +529,7 @@ class _ViewportPanelState extends State<ViewportPanel> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: ParadoxColors.bgDeep,
+      color: ParadoxColors.bgBlack,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final size = constraints.biggest;
@@ -492,7 +537,7 @@ class _ViewportPanelState extends State<ViewportPanel> {
 
           return Stack(
             children: [
-              // Interactive 2.5D Canvas + Stylus Listener
+              // Isolated RepaintBoundary Canvas (repaints directly at 60–120fps)
               Positioned.fill(
                 child: MouseRegion(
                   onExit: (_) => _studio.stylus.clearHover(),
@@ -503,87 +548,72 @@ class _ViewportPanelState extends State<ViewportPanel> {
                     onPointerMove: (e) => _handlePointerMove(e, metrics),
                     onPointerUp: _handlePointerUp,
                     onPointerCancel: _handlePointerUp,
-                    child: CustomPaint(
-                      size: size,
-                      painter: _ViewportCompositePainter(
-                        studio: _studio,
-                        metrics: metrics,
-                        activeStroke: _activeStroke,
+                    child: RepaintBoundary(
+                      child: CustomPaint(
+                        size: size,
+                        isComplex: true,
+                        willChange: true,
+                        painter: _ViewportCompositePainter(
+                          studio: _studio,
+                          metrics: metrics,
+                          activeStroke: _activeStroke,
+                          repaint: _canvasRepaintListenable,
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
 
-              // Minimal floating top HUD inside the Viewport
+              // Minimal Samsung Notes-style top-left zoom & canvas toggles pill
               Positioned(
                 top: 8,
-                right: 10,
                 left: 10,
                 child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    _hudPill(
-                      icon: Icons.layers_rounded,
-                      text: _studio.cameraSelected
-                          ? 'الكاميرا 2.5D'
-                          : (_studio.selectedLayer?.name ?? 'المستعرض 2.5D'),
-                      accent: _studio.cameraSelected
-                          ? ParadoxColors.accentAmber
-                          : ParadoxColors.accentBlue,
-                    ),
-                    if (_studio.selectedEvaluatedLayer != null) ...[
-                      const SizedBox(width: 6),
-                      _hudPill(
-                        icon: Icons.threed_rotation_rounded,
-                        text:
-                            'العمق Z: ${_studio.selectedEvaluatedLayer!.worldPosition.z.toStringAsFixed(0)}',
-                        accent: ParadoxColors.accentCyan,
-                      ),
-                    ],
-                    const Spacer(),
-                    _viewportToggleChip(
+                    _flatIconBtn(
                       icon: Icons.gesture_rounded,
-                      tooltip: 'إظهار مسارات المنحنيات السلسة',
+                      tooltip: 'إظهار مسارات المنحنيات',
                       active: _studio.showMotionPaths,
                       onTap: () =>
                           _studio.setShowMotionPaths(!_studio.showMotionPaths),
                     ),
                     const SizedBox(width: 4),
-                    _viewportToggleChip(
+                    _flatIconBtn(
                       icon: Icons.grid_4x4_rounded,
                       tooltip: 'شبكة العمق',
                       active: _studio.showDepthGrid,
                       onTap: () =>
                           _studio.setShowDepthGrid(!_studio.showDepthGrid),
                     ),
-                    const SizedBox(width: 4),
-                    _viewportToggleChip(
-                      icon: Icons.center_focus_strong_rounded,
-                      tooltip: 'إعادة ضبط عرض المستعرض',
-                      active: false,
+                    const SizedBox(width: 6),
+                    InkWell(
                       onTap: () => setState(() {
                         _viewZoom = 1.0;
                         _viewPan = Offset.zero;
                       }),
-                    ),
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: ParadoxColors.bgElevated.withValues(alpha: 0.85),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: ParadoxColors.borderSubtle),
-                      ),
-                      child: Text(
-                        '${(_viewZoom * 100).round()}% • ${_studio.project.stageWidth}×${_studio.project.stageHeight}',
-                        textDirection: TextDirection.ltr,
-                        style: const TextStyle(
-                          fontSize: 10.5,
-                          color: ParadoxColors.textSecondary,
-                          fontFeatures: [FontFeature.tabularFigures()],
+                      borderRadius: BorderRadius.circular(99),
+                      child: Container(
+                        height: 26,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: ParadoxColors.bgElevated.withValues(alpha: 0.9),
+                          borderRadius: BorderRadius.circular(99),
+                          border: Border.all(
+                            color: ParadoxColors.borderSubtle,
+                          ),
+                        ),
+                        child: Text(
+                          '${(_viewZoom * 100).round()}%',
+                          textDirection: TextDirection.ltr,
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w500,
+                            color: ParadoxColors.textSecondary,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ),
                     ),
@@ -591,7 +621,50 @@ class _ViewportPanelState extends State<ViewportPanel> {
                 ),
               ),
 
-              // Contextual hint when in Stylus Draw Path mode
+              // Minimal monochrome layer/depth badge top-right
+              Positioned(
+                top: 8,
+                right: 10,
+                child: Container(
+                  height: 26,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: ParadoxColors.bgElevated.withValues(alpha: 0.9),
+                    borderRadius: BorderRadius.circular(99),
+                    border: Border.all(color: ParadoxColors.borderSubtle),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _studio.cameraSelected
+                            ? 'الكاميرا 2.5D'
+                            : (_studio.selectedLayer?.name ?? 'المستعرض'),
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          color: ParadoxColors.textPrimary,
+                          letterSpacing: 0,
+                        ),
+                      ),
+                      if (_studio.selectedEvaluatedLayer != null) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          'Z ${_studio.selectedEvaluatedLayer!.worldPosition.z.toStringAsFixed(0)}',
+                          textDirection: TextDirection.ltr,
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: ParadoxColors.textMuted,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+
+              // Clean flat hint when in Stylus Draw Path mode
               if (_studio.stylus.activeTool == StylusTool.drawPath)
                 Positioned(
                   bottom: 10,
@@ -602,23 +675,21 @@ class _ViewportPanelState extends State<ViewportPanel> {
                       vertical: 5,
                     ),
                     decoration: BoxDecoration(
-                      color: ParadoxColors.accentPurple.withValues(alpha: 0.22),
+                      color: ParadoxColors.bgElevated.withValues(alpha: 0.94),
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: ParadoxColors.accentPurple.withValues(alpha: 0.7),
-                      ),
+                      border: Border.all(color: ParadoxColors.borderActive),
                     ),
                     child: const Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
                           Icons.draw_rounded,
-                          size: 14,
-                          color: ParadoxColors.accentPurple,
+                          size: 13,
+                          color: ParadoxColors.textPrimary,
                         ),
                         SizedBox(width: 6),
                         Text(
-                          'ارسم مسار الحركة مباشرة بالقلم لتحويله تلقائياً إلى منحنى Bézier سلس',
+                          'ارسم مسار الحركة مباشرة بالقلم للتحويل لمنحنى سلس',
                           style: TextStyle(
                             fontSize: 11,
                             color: ParadoxColors.textPrimary,
@@ -636,38 +707,7 @@ class _ViewportPanelState extends State<ViewportPanel> {
     );
   }
 
-  Widget _hudPill({
-    required IconData icon,
-    required String text,
-    required Color accent,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-      decoration: BoxDecoration(
-        color: ParadoxColors.bgElevated.withValues(alpha: 0.88),
-        borderRadius: BorderRadius.circular(7),
-        border: Border.all(color: accent.withValues(alpha: 0.45)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 13, color: accent),
-          const SizedBox(width: 5),
-          Text(
-            text,
-            style: const TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
-              color: ParadoxColors.textPrimary,
-              letterSpacing: 0,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _viewportToggleChip({
+  Widget _flatIconBtn({
     required IconData icon,
     required String tooltip,
     required bool active,
@@ -677,26 +717,26 @@ class _ViewportPanelState extends State<ViewportPanel> {
       message: tooltip,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(99),
         child: Container(
-          width: 28,
+          width: 26,
           height: 26,
           decoration: BoxDecoration(
             color: active
-                ? ParadoxColors.accentBlue.withValues(alpha: 0.22)
-                : ParadoxColors.bgElevated.withValues(alpha: 0.85),
-            borderRadius: BorderRadius.circular(6),
+                ? ParadoxColors.bgHover
+                : ParadoxColors.bgElevated.withValues(alpha: 0.9),
+            borderRadius: BorderRadius.circular(99),
             border: Border.all(
               color: active
-                  ? ParadoxColors.accentBlue
+                  ? ParadoxColors.borderStrong
                   : ParadoxColors.borderSubtle,
             ),
           ),
           child: Icon(
             icon,
-            size: 15,
+            size: 14,
             color: active
-                ? ParadoxColors.accentBlue
+                ? ParadoxColors.textPrimary
                 : ParadoxColors.textSecondary,
           ),
         ),
@@ -717,6 +757,17 @@ class _StageViewportMetrics {
   final double scale;
   final double stageWidth;
   final double stageHeight;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _StageViewportMetrics &&
+      other.stageRect == stageRect &&
+      other.scale == scale &&
+      other.stageWidth == stageWidth &&
+      other.stageHeight == stageHeight;
+
+  @override
+  int get hashCode => Object.hash(stageRect, scale, stageWidth, stageHeight);
 }
 
 class _ViewportCompositePainter extends CustomPainter {
@@ -724,6 +775,7 @@ class _ViewportCompositePainter extends CustomPainter {
     required this.studio,
     required this.metrics,
     required this.activeStroke,
+    super.repaint,
   });
 
   final StudioController studio;
@@ -739,22 +791,15 @@ class _ViewportCompositePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Subtle dark surround canvas dots
+    // Pure black OLED surround (zero blur drop shadow!)
     canvas.drawRect(
       Offset.zero & size,
-      Paint()..color = ParadoxColors.bgDeep,
+      Paint()..color = ParadoxColors.bgBlack,
     );
 
-    // Stage frame elevation shadow & crisp outline
     final stageRRect = RRect.fromRectAndRadius(
       metrics.stageRect,
-      const Radius.circular(6),
-    );
-    canvas.drawRRect(
-      stageRRect.shift(const Offset(0, 6)),
-      Paint()
-        ..color = Colors.black.withValues(alpha: 0.45)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 14),
+      const Radius.circular(4),
     );
 
     // Render 2.5D stage inside clip
@@ -773,18 +818,17 @@ class _ViewportCompositePainter extends CustomPainter {
     );
     canvas.restore();
 
-    // Stage border
+    // Crisp hairline stage border (no glow)
     canvas.drawRRect(
       stageRRect,
       Paint()
         ..color = studio.cameraSelected
-            ? ParadoxColors.accentAmber.withValues(alpha: 0.75)
-            : ParadoxColors.borderActive
+            ? ParadoxColors.accentPrimary
+            : ParadoxColors.borderSubtle
         ..style = PaintingStyle.stroke
-        ..strokeWidth = studio.cameraSelected ? 1.8 : 1.1,
+        ..strokeWidth = 1.0,
     );
 
-    // Overlays (motion paths, parent-child link, selection gizmo, live stroke, hover reticle)
     final selEval = studio.selectedEvaluatedLayer;
     if (selEval != null) {
       _paintParentLink(canvas, selEval);
@@ -811,19 +855,14 @@ class _ViewportCompositePainter extends CustomPainter {
     final a = _toLocal(parentEval.projectedCenter.stagePosition);
     final b = _toLocal(child.projectedCenter.stagePosition);
     final paint = Paint()
-      ..color = ParadoxColors.accentAmber.withValues(alpha: 0.8)
-      ..strokeWidth = 1.5;
-    // Dashed connector
+      ..color = ParadoxColors.textSecondary.withValues(alpha: 0.7)
+      ..strokeWidth = 1.2;
     final total = (b - a).distance;
-    const seg = 6.0;
+    const seg = 5.0;
     for (double d = 0; d < total; d += seg * 2) {
       final t0 = (d / total).clamp(0.0, 1.0);
       final t1 = ((d + seg) / total).clamp(0.0, 1.0);
-      canvas.drawLine(
-        Offset.lerp(a, b, t0)!,
-        Offset.lerp(a, b, t1)!,
-        paint,
-      );
+      canvas.drawLine(Offset.lerp(a, b, t0)!, Offset.lerp(a, b, t1)!, paint);
     }
   }
 
@@ -831,7 +870,7 @@ class _ViewportCompositePainter extends CustomPainter {
     final cam = studio.evaluatedScene.camera;
     final sampled = SceneEvaluator.sampleMotionPathCurve(
       layer.motionPath,
-      samplesPerSegment: 28,
+      samplesPerSegment: 24,
     );
     if (sampled.length < 2) return;
 
@@ -846,53 +885,45 @@ class _ViewportCompositePainter extends CustomPainter {
       }
     }
 
-    // Soft outer glow + crisp inner spline
+    // Crisp single-pass spline (NO glow stroke!)
     canvas.drawPath(
       path,
       Paint()
-        ..color = ParadoxColors.accentPurple.withValues(alpha: 0.30)
+        ..color = ParadoxColors.accentPrimary.withValues(alpha: 0.85)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 5.0
-        ..strokeCap = StrokeCap.round,
-    );
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = ParadoxColors.accentCyan
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.8
+        ..strokeWidth = 1.5
         ..strokeCap = StrokeCap.round,
     );
 
-    // Draw nodes and draggable Cubic Bézier tangent handles
     final armPaint = Paint()
-      ..color = ParadoxColors.accentPurple.withValues(alpha: 0.72)
-      ..strokeWidth = 1.2;
-    final handleFill = Paint()..color = ParadoxColors.accentPurple;
-    final nodeFill = Paint()..color = ParadoxColors.bgDeep;
+      ..color = ParadoxColors.textSecondary.withValues(alpha: 0.65)
+      ..strokeWidth = 1.0;
+    final handleFill = Paint()..color = ParadoxColors.textSecondary;
+    final nodeFill = Paint()..color = ParadoxColors.bgBlack;
     final nodeStroke = Paint()
-      ..color = ParadoxColors.accentCyan
+      ..color = ParadoxColors.accentPrimary
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.0;
+      ..strokeWidth = 1.6;
 
     for (final node in layer.motionPath) {
-      final anchor = _toLocal(cam.projectWorldPoint(node.position).stagePosition);
+      final anchor =
+          _toLocal(cam.projectWorldPoint(node.position).stagePosition);
       if (node.inHandle.length > 1.0) {
         final inPt = _toLocal(
           cam.projectWorldPoint(node.position + node.inHandle).stagePosition,
         );
         canvas.drawLine(anchor, inPt, armPaint);
-        canvas.drawCircle(inPt, 4.2, handleFill);
+        canvas.drawCircle(inPt, 3.6, handleFill);
       }
       if (node.outHandle.length > 1.0) {
         final outPt = _toLocal(
           cam.projectWorldPoint(node.position + node.outHandle).stagePosition,
         );
         canvas.drawLine(anchor, outPt, armPaint);
-        canvas.drawCircle(outPt, 4.2, handleFill);
+        canvas.drawCircle(outPt, 3.6, handleFill);
       }
-      canvas.drawCircle(anchor, 5.5, nodeFill);
-      canvas.drawCircle(anchor, 5.5, nodeStroke);
+      canvas.drawCircle(anchor, 4.8, nodeFill);
+      canvas.drawCircle(anchor, 4.8, nodeStroke);
     }
   }
 
@@ -902,42 +933,38 @@ class _ViewportCompositePainter extends CustomPainter {
     final w = eval.layer.width * eval.localTransform.scaleX.abs() * pScale;
     final h = eval.layer.height * eval.localTransform.scaleY.abs() * pScale;
     final rect = Rect.fromCenter(center: center, width: w, height: h);
-    final color = Color(eval.layer.accentColorValue);
 
     canvas.drawRect(
       rect,
       Paint()
-        ..color = color.withValues(alpha: 0.85)
+        ..color = Colors.white.withValues(alpha: 0.72)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5,
+        ..strokeWidth = 1.1,
     );
 
-    // Corner handles
     final cornerFill = Paint()..color = Colors.white;
     final cornerStroke = Paint()
-      ..color = color
+      ..color = ParadoxColors.bgBlack
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.8;
+      ..strokeWidth = 1.2;
     for (final pt in [
       rect.topLeft,
       rect.topRight,
       rect.bottomLeft,
       rect.bottomRight,
     ]) {
-      canvas.drawCircle(pt, 4.2, cornerFill);
-      canvas.drawCircle(pt, 4.2, cornerStroke);
+      canvas.drawCircle(pt, 3.8, cornerFill);
+      canvas.drawCircle(pt, 3.8, cornerStroke);
     }
 
-    // Center pivot reticle
     canvas.drawCircle(
       center,
-      4.5,
+      3.8,
       Paint()
-        ..color = ParadoxColors.accentAmber
+        ..color = Colors.white.withValues(alpha: 0.85)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.8,
+        ..strokeWidth = 1.4,
     );
-    canvas.drawCircle(center, 1.8, Paint()..color = ParadoxColors.accentAmber);
   }
 
   void _paintActiveStylusStroke(Canvas canvas) {
@@ -947,7 +974,8 @@ class _ViewportCompositePainter extends CustomPainter {
       final a = _toLocal(
         cam
             .projectWorldPoint(
-              Vec3(activeStroke[i - 1].position.x, activeStroke[i - 1].position.y, z),
+              Vec3(activeStroke[i - 1].position.x,
+                  activeStroke[i - 1].position.y, z),
             )
             .stagePosition,
       );
@@ -960,13 +988,13 @@ class _ViewportCompositePainter extends CustomPainter {
       );
       final pressure = studio.stylus.pressureAffectsStroke
           ? activeStroke[i].pressure.clamp(0.25, 1.0)
-          : 0.7;
+          : 0.65;
       canvas.drawLine(
         a,
         b,
         Paint()
-          ..color = ParadoxColors.accentPurple
-          ..strokeWidth = 1.8 + pressure * 3.4
+          ..color = ParadoxColors.accentPrimary
+          ..strokeWidth = 1.5 + pressure * 2.5
           ..strokeCap = StrokeCap.round,
       );
     }
@@ -974,30 +1002,16 @@ class _ViewportCompositePainter extends CustomPainter {
 
   void _paintStylusHoverReticle(Canvas canvas) {
     final pos = studio.stylus.hoverLocalPosition;
-    final isDraw = studio.stylus.activeTool == StylusTool.drawPath;
-    final ringColor = isDraw
-        ? ParadoxColors.accentPurple
-        : ParadoxColors.accentCyan;
-
-    canvas.drawCircle(
-      pos,
-      11,
-      Paint()
-        ..color = ringColor.withValues(alpha: 0.75)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2,
-    );
-    canvas.drawCircle(pos, 2.0, Paint()..color = ringColor);
-
-    final cross = Paint()
-      ..color = ringColor.withValues(alpha: 0.5)
+    final paint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.75)
+      ..style = PaintingStyle.stroke
       ..strokeWidth = 1.0;
-    canvas.drawLine(pos + const Offset(-16, 0), pos + const Offset(-7, 0), cross);
-    canvas.drawLine(pos + const Offset(7, 0), pos + const Offset(16, 0), cross);
-    canvas.drawLine(pos + const Offset(0, -16), pos + const Offset(0, -7), cross);
-    canvas.drawLine(pos + const Offset(0, 7), pos + const Offset(0, 16), cross);
+
+    canvas.drawCircle(pos, 9.5, paint);
+    canvas.drawCircle(pos, 1.6, Paint()..color = Colors.white);
   }
 
   @override
-  bool shouldRepaint(covariant _ViewportCompositePainter oldDelegate) => true;
+  bool shouldRepaint(covariant _ViewportCompositePainter oldDelegate) =>
+      oldDelegate.metrics != metrics || oldDelegate.studio != studio;
 }

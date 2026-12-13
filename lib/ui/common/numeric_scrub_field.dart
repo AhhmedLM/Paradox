@@ -2,8 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme/paradox_theme.dart';
 
-/// Stylus-friendly numeric scrub field: drag horizontally with S-Pen or finger
-/// to scrub values smoothly, or tap to enter an exact number.
+/// Calm monochrome stylus-friendly numeric scrub field.
 class NumericScrubField extends StatefulWidget {
   const NumericScrubField({
     super.key,
@@ -15,7 +14,7 @@ class NumericScrubField extends StatefulWidget {
     this.step = 1.0,
     this.decimals = 1,
     this.suffix = '',
-    this.accentColor = ParadoxColors.accentBlue,
+    this.accentColor = ParadoxColors.textSecondary,
     this.onKeyframeTap,
     this.hasKeyframe = false,
   });
@@ -46,7 +45,6 @@ class _NumericScrubFieldState extends State<NumericScrubField> {
     final result = await showDialog<double>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: ParadoxColors.bgElevated,
         title: Text(
           widget.label,
           style: const TextStyle(fontSize: 14, color: ParadoxColors.textPrimary),
@@ -59,13 +57,9 @@ class _NumericScrubFieldState extends State<NumericScrubField> {
             decimal: true,
           ),
           textDirection: TextDirection.ltr,
-          decoration: InputDecoration(
-            suffixText: widget.suffix,
-          ),
-          onSubmitted: (raw) {
-            final parsed = double.tryParse(raw.trim());
-            Navigator.of(ctx).pop(parsed);
-          },
+          decoration: InputDecoration(suffixText: widget.suffix),
+          onSubmitted: (raw) =>
+              Navigator.of(ctx).pop(double.tryParse(raw.trim())),
         ),
         actions: [
           TextButton(
@@ -73,10 +67,8 @@ class _NumericScrubFieldState extends State<NumericScrubField> {
             child: const Text('إلغاء'),
           ),
           FilledButton(
-            onPressed: () {
-              final parsed = double.tryParse(controller.text.trim());
-              Navigator.of(ctx).pop(parsed);
-            },
+            onPressed: () => Navigator.of(ctx)
+                .pop(double.tryParse(controller.text.trim())),
             child: const Text('تطبيق'),
           ),
         ],
@@ -94,7 +86,6 @@ class _NumericScrubFieldState extends State<NumericScrubField> {
       onTap: _openExactDialog,
       onHorizontalDragStart: (_) => setState(() => _scrubbing = true),
       onHorizontalDragUpdate: (details) {
-        // Note: horizontal drag right increases value intuitively
         final next = (widget.value + details.delta.dx * widget.step)
             .clamp(widget.min, widget.max);
         widget.onChanged(next);
@@ -102,27 +93,18 @@ class _NumericScrubFieldState extends State<NumericScrubField> {
       onHorizontalDragEnd: (_) => setState(() => _scrubbing = false),
       child: Container(
         height: 34,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 9),
         decoration: BoxDecoration(
-          color: _scrubbing
-              ? widget.accentColor.withValues(alpha: 0.16)
-              : ParadoxColors.bgDeep,
-          borderRadius: BorderRadius.circular(7),
+          color: _scrubbing ? ParadoxColors.bgInteractive : ParadoxColors.bgDeep,
+          borderRadius: BorderRadius.circular(8),
           border: Border.all(
-            color: _scrubbing ? widget.accentColor : ParadoxColors.borderSubtle,
+            color: _scrubbing
+                ? ParadoxColors.borderStrong
+                : ParadoxColors.borderSubtle,
           ),
         ),
         child: Row(
           children: [
-            Container(
-              width: 3,
-              height: 14,
-              decoration: BoxDecoration(
-                color: widget.accentColor,
-                borderRadius: BorderRadius.circular(4),
-              ),
-            ),
-            const SizedBox(width: 6),
             Expanded(
               child: Text(
                 widget.label,
@@ -146,7 +128,7 @@ class _NumericScrubFieldState extends State<NumericScrubField> {
               ),
             ),
             if (widget.onKeyframeTap != null) ...[
-              const SizedBox(width: 5),
+              const SizedBox(width: 6),
               InkWell(
                 onTap: widget.onKeyframeTap,
                 borderRadius: BorderRadius.circular(4),
@@ -154,7 +136,7 @@ class _NumericScrubFieldState extends State<NumericScrubField> {
                   padding: const EdgeInsets.all(2),
                   child: Icon(
                     Icons.diamond_rounded,
-                    size: 13,
+                    size: 12,
                     color: widget.hasKeyframe
                         ? ParadoxColors.accentAmber
                         : ParadoxColors.textMuted,

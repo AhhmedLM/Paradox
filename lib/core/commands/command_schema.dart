@@ -1,0 +1,345 @@
+/// Machine-readable command & MCP tool schema catalogue for Paradox AI agents.
+class ParadoxCommandSchema {
+  const ParadoxCommandSchema._();
+
+  static const String protocolVersion = '2025-03-26';
+  static const String serverName = 'paradox-25d-studio';
+  static const String serverVersion = '1.0.0';
+
+  /// Returns MCP-compatible tool descriptors for every Paradox command.
+  static List<Map<String, dynamic>> mcpTools() => [
+        _tool(
+          name: 'get_project_state',
+          description:
+              'Read the complete Paradox 2.5D project JSON including layers, 2.5D camera, smooth curves, assets, audio tracks, and optionally evaluated world transforms at a timestamp.',
+          properties: {
+            'evaluateAt': {
+              'type': 'number',
+              'description': 'Optional timestamp in seconds to also return evaluated 2.5D world transforms.',
+            },
+            'includeEmbeddedBytes': {
+              'type': 'boolean',
+              'description': 'Whether to include base64 embedded asset payloads (default false).',
+            },
+          },
+        ),
+        _tool(
+          name: 'update_project',
+          description: 'Update stage dimensions, FPS, duration, name, or background color.',
+          properties: {
+            'name': {'type': 'string'},
+            'description': {'type': 'string'},
+            'duration': {'type': 'number', 'minimum': 1.0, 'maximum': 600.0},
+            'fps': {'type': 'integer', 'minimum': 12, 'maximum': 120},
+            'stageWidth': {'type': 'integer'},
+            'stageHeight': {'type': 'integer'},
+            'backgroundColor': {'type': 'integer'},
+          },
+        ),
+        _tool(
+          name: 'add_asset',
+          description: 'Register an image or audio asset (procedural preset, local file path, or embedded base64).',
+          required: ['name', 'type'],
+          properties: {
+            'id': {'type': 'string'},
+            'name': {'type': 'string'},
+            'type': {'type': 'string', 'enum': ['image', 'audio']},
+            'proceduralPreset': {
+              'type': 'string',
+              'description': 'Image presets: nebula_sky, glowing_moon, distant_mountains, geometric_arch, luminous_glider, energy_halo, foreground_silhouette, floating_crystal, neon_rings, cloud_veil. Audio presets: ambient_pad_wav, cinematic_pulse_wav.',
+            },
+            'filePath': {'type': 'string'},
+            'durationSeconds': {'type': 'number'},
+          },
+        ),
+        _tool(
+          name: 'add_layer',
+          description: 'Add a new 2.5D image layer with Z-depth, optional parent layer, and initial transform.',
+          required: ['name'],
+          properties: {
+            'id': {'type': 'string'},
+            'name': {'type': 'string'},
+            'assetId': {'type': 'string'},
+            'proceduralPreset': {'type': 'string'},
+            'parentId': {'type': 'string'},
+            'width': {'type': 'number'},
+            'height': {'type': 'number'},
+            'x': {'type': 'number'},
+            'y': {'type': 'number'},
+            'z': {'type': 'number', 'description': 'Negative Z = background, positive Z = foreground'},
+            'scaleX': {'type': 'number'},
+            'scaleY': {'type': 'number'},
+            'rotX': {'type': 'number'},
+            'rotY': {'type': 'number'},
+            'rotZ': {'type': 'number'},
+            'opacity': {'type': 'number'},
+            'startTime': {'type': 'number'},
+            'endTime': {'type': 'number'},
+          },
+        ),
+        _tool(
+          name: 'update_layer',
+          description: 'Modify layer metadata, visibility, lock, span, or base 2.5D transform.',
+          required: ['layerId'],
+          properties: {
+            'layerId': {'type': 'string'},
+            'name': {'type': 'string'},
+            'visible': {'type': 'boolean'},
+            'locked': {'type': 'boolean'},
+            'orientToPath': {'type': 'boolean'},
+            'width': {'type': 'number'},
+            'height': {'type': 'number'},
+            'startTime': {'type': 'number'},
+            'endTime': {'type': 'number'},
+            'x': {'type': 'number'},
+            'y': {'type': 'number'},
+            'z': {'type': 'number'},
+            'scaleX': {'type': 'number'},
+            'scaleY': {'type': 'number'},
+            'rotX': {'type': 'number'},
+            'rotY': {'type': 'number'},
+            'rotZ': {'type': 'number'},
+            'opacity': {'type': 'number'},
+          },
+        ),
+        _tool(
+          name: 'delete_layer',
+          description: 'Remove an image layer from the scene.',
+          required: ['layerId'],
+          properties: {
+            'layerId': {'type': 'string'},
+          },
+        ),
+        _tool(
+          name: 'set_layer_parent',
+          description: 'Attach or detach a layer to a parent layer for 2.5D hierarchical animation.',
+          required: ['layerId'],
+          properties: {
+            'layerId': {'type': 'string'},
+            'parentId': {'type': 'string', 'description': 'Null or omitted to detach from parent.'},
+          },
+        ),
+        _tool(
+          name: 'set_keyframe',
+          description: 'Add or update a smooth Cubic Bézier keyframe on any layer property (x, y, z, scaleX, scaleY, rotX, rotY, rotZ, opacity).',
+          required: ['layerId', 'property', 'time', 'value'],
+          properties: {
+            'layerId': {'type': 'string'},
+            'property': {
+              'type': 'string',
+              'enum': ['x', 'y', 'z', 'scaleX', 'scaleY', 'rotX', 'rotY', 'rotZ', 'opacity'],
+            },
+            'time': {'type': 'number'},
+            'value': {'type': 'number'},
+            'easing': {
+              'description': 'Preset name (linear, smooth, easeInOut, easeOut, easeIn, cinematic, overshoot, snappy) or {x1,y1,x2,y2}.',
+            },
+          },
+        ),
+        _tool(
+          name: 'delete_keyframe',
+          description: 'Delete a keyframe by time or id on a layer property.',
+          required: ['layerId', 'property'],
+          properties: {
+            'layerId': {'type': 'string'},
+            'property': {'type': 'string'},
+            'time': {'type': 'number'},
+            'keyframeId': {'type': 'string'},
+          },
+        ),
+        _tool(
+          name: 'set_motion_path',
+          description: 'Assign a smooth 3D Cubic Bézier spatial motion path to a layer.',
+          required: ['layerId', 'nodes'],
+          properties: {
+            'layerId': {'type': 'string'},
+            'orientToPath': {'type': 'boolean'},
+            'nodes': {
+              'type': 'array',
+              'items': {
+                'type': 'object',
+                'properties': {
+                  'time': {'type': 'number'},
+                  'x': {'type': 'number'},
+                  'y': {'type': 'number'},
+                  'z': {'type': 'number'},
+                  'inHandle': {'type': 'object'},
+                  'outHandle': {'type': 'object'},
+                  'easing': {},
+                },
+              },
+            },
+          },
+        ),
+        _tool(
+          name: 'clear_motion_path',
+          description: 'Clear the spatial motion path on a layer.',
+          required: ['layerId'],
+          properties: {'layerId': {'type': 'string'}},
+        ),
+        _tool(
+          name: 'update_camera',
+          description: 'Update 2.5D virtual camera position, zoom, focalLength, or 3D tilt/pan/roll.',
+          properties: {
+            'x': {'type': 'number'},
+            'y': {'type': 'number'},
+            'z': {'type': 'number'},
+            'zoom': {'type': 'number'},
+            'focalLength': {'type': 'number'},
+            'rotX': {'type': 'number'},
+            'rotY': {'type': 'number'},
+            'rotZ': {'type': 'number'},
+          },
+        ),
+        _tool(
+          name: 'set_camera_keyframe',
+          description: 'Animate any 2.5D camera property with Cubic Bézier easing.',
+          required: ['property', 'time', 'value'],
+          properties: {
+            'property': {
+              'type': 'string',
+              'enum': ['x', 'y', 'z', 'zoom', 'focalLength', 'rotX', 'rotY', 'rotZ'],
+            },
+            'time': {'type': 'number'},
+            'value': {'type': 'number'},
+            'easing': {},
+          },
+        ),
+        _tool(
+          name: 'add_audio_track',
+          description: 'Add an independent audio track to the timeline.',
+          required: ['name'],
+          properties: {
+            'id': {'type': 'string'},
+            'name': {'type': 'string'},
+            'volume': {'type': 'number'},
+            'color': {'type': 'integer'},
+          },
+        ),
+        _tool(
+          name: 'update_audio_track',
+          description: 'Update audio track mute, solo, volume, or name.',
+          required: ['trackId'],
+          properties: {
+            'trackId': {'type': 'string'},
+            'name': {'type': 'string'},
+            'volume': {'type': 'number'},
+            'muted': {'type': 'boolean'},
+            'solo': {'type': 'boolean'},
+          },
+        ),
+        _tool(
+          name: 'add_audio_clip',
+          description: 'Place an audio asset onto an audio track at a specific startTime.',
+          required: ['trackId', 'assetId', 'startTime'],
+          properties: {
+            'trackId': {'type': 'string'},
+            'assetId': {'type': 'string'},
+            'name': {'type': 'string'},
+            'startTime': {'type': 'number'},
+            'duration': {'type': 'number'},
+            'volume': {'type': 'number'},
+            'fadeIn': {'type': 'number'},
+            'fadeOut': {'type': 'number'},
+          },
+        ),
+        _tool(
+          name: 'update_audio_clip',
+          description: 'Reposition, trim, or adjust fade/volume of an existing audio clip.',
+          required: ['trackId', 'clipId'],
+          properties: {
+            'trackId': {'type': 'string'},
+            'clipId': {'type': 'string'},
+            'startTime': {'type': 'number'},
+            'duration': {'type': 'number'},
+            'trimStart': {'type': 'number'},
+            'volume': {'type': 'number'},
+            'fadeIn': {'type': 'number'},
+            'fadeOut': {'type': 'number'},
+          },
+        ),
+        _tool(
+          name: 'delete_audio_clip',
+          description: 'Remove an audio clip from a track.',
+          required: ['trackId', 'clipId'],
+          properties: {
+            'trackId': {'type': 'string'},
+            'clipId': {'type': 'string'},
+          },
+        ),
+        _tool(
+          name: 'apply_parallax_preset',
+          description: 'AI macro: distribute layers across Z-depth and generate a smooth cinematic 2.5D camera parallax sweep.',
+          properties: {
+            'depthSpread': {'type': 'number', 'description': 'Total Z span (default 600).'},
+            'cameraSweepX': {'type': 'number', 'description': 'Horizontal camera sweep amplitude (default 110).'},
+            'cameraDollyZ': {'type': 'number', 'description': 'Camera Z dolly amplitude (default 65).'},
+          },
+        ),
+        _tool(
+          name: 'generate_smooth_orbit_path',
+          description: 'AI macro: create a silky-smooth figure-8 or orbital Cubic Bézier motion path for a layer.',
+          required: ['layerId'],
+          properties: {
+            'layerId': {'type': 'string'},
+            'radiusX': {'type': 'number'},
+            'radiusY': {'type': 'number'},
+            'depthWave': {'type': 'number'},
+            'pattern': {'type': 'string', 'enum': ['orbit', 'figure8', 'arc']},
+          },
+        ),
+        _tool(
+          name: 'set_playhead',
+          description: 'Seek the timeline playhead and optionally start/stop playback.',
+          properties: {
+            'time': {'type': 'number'},
+            'playing': {'type': 'boolean'},
+          },
+        ),
+        _tool(
+          name: 'batch',
+          description: 'Execute multiple Paradox commands atomically as a single undoable transaction.',
+          required: ['commands'],
+          properties: {
+            'label': {'type': 'string'},
+            'commands': {
+              'type': 'array',
+              'items': {
+                'type': 'object',
+                'properties': {
+                  'type': {'type': 'string'},
+                  'params': {'type': 'object'},
+                },
+              },
+            },
+          },
+        ),
+        _tool(
+          name: 'undo',
+          description: 'Undo the last state-changing command or AI batch.',
+          properties: {},
+        ),
+        _tool(
+          name: 'redo',
+          description: 'Redo the last undone command.',
+          properties: {},
+        ),
+      ];
+
+  static Map<String, dynamic> _tool({
+    required String name,
+    required String description,
+    Map<String, dynamic> properties = const {},
+    List<String> required = const [],
+  }) {
+    return {
+      'name': name,
+      'description': description,
+      'inputSchema': {
+        'type': 'object',
+        'properties': properties,
+        if (required.isNotEmpty) 'required': required,
+      },
+    };
+  }
+}

@@ -79,7 +79,6 @@ class _HomeProjectsScreenState extends State<HomeProjectsScreen> {
       text: 'مشروع ${_studio.savedProjects.length + 1}',
     );
     int selectedPreset = 0; // 0 = Blank, 1 = Parallax 3-layer, 2 = Full Demo
-    double duration = 8.0;
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -136,32 +135,36 @@ class _HomeProjectsScreenState extends State<HomeProjectsScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    const Text(
-                      'المدة الزمنية',
-                      style: TextStyle(
-                        fontSize: 12,
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: ParadoxColors.bgDeep,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: ParadoxColors.borderSubtle),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(
+                        Icons.all_inclusive_rounded,
+                        size: 15,
                         color: ParadoxColors.textSecondary,
                       ),
-                    ),
-                    const Spacer(),
-                    Text(
-                      '${duration.round()} ثانية',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'مدة الفيديو مفتوحة وتُحدد تلقائياً بنهاية آخر لقطة في التايم لاين.',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: ParadoxColors.textSecondary,
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-                Slider(
-                  value: duration,
-                  min: 3,
-                  max: 30,
-                  divisions: 27,
-                  onChanged: (v) => setDialogState(() => duration = v),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -193,18 +196,16 @@ class _HomeProjectsScreenState extends State<HomeProjectsScreen> {
       project = ParadoxProject.createParallaxStageTemplate(
         id: id,
         name: chosenName,
-      ).copyWith(duration: duration);
+      );
     } else if (selectedPreset == 2) {
       project = ParadoxProject.createDemoProject().copyWith(
         id: id,
         name: chosenName,
-        duration: duration,
       );
     } else {
       project = ParadoxProject.createBlankProject(
         id: id,
         name: chosenName,
-        duration: duration,
       );
     }
     await _createAndOpen(project);
@@ -385,15 +386,50 @@ class _HomeProjectsScreenState extends State<HomeProjectsScreen> {
                         ),
                         child: Column(
                           children: [
-                            const SizedBox(height: 10),
-                            _railItem(
-                              icon: Icons.menu_rounded,
-                              label: 'Paradox',
-                              active: false,
-                              onTap: () =>
-                                  setState(() => _railExpanded = !_railExpanded),
+                            const SizedBox(height: 12),
+                            InkWell(
+                              onTap: () => setState(
+                                () => _railExpanded = !_railExpanded,
+                              ),
+                              borderRadius: BorderRadius.circular(12),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                child: Row(
+                                  mainAxisAlignment: _railExpanded
+                                      ? MainAxisAlignment.start
+                                      : MainAxisAlignment.center,
+                                  children: [
+                                    Image.asset(
+                                      'assets/icon/paradox_icon.png',
+                                      width: 34,
+                                      height: 34,
+                                      errorBuilder: (_, _, _) => const Icon(
+                                        Icons.layers_rounded,
+                                        size: 26,
+                                        color: ParadoxColors.textPrimary,
+                                      ),
+                                    ),
+                                    if (_railExpanded) ...[
+                                      const SizedBox(width: 10),
+                                      const Expanded(
+                                        child: Text(
+                                          'Paradox',
+                                          style: TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w700,
+                                            color: ParadoxColors.textPrimary,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
                             ),
-                            const SizedBox(height: 10),
+                            const SizedBox(height: 12),
                             _railItem(
                               icon: Icons.folder_copy_outlined,
                               label: 'كل المشاريع',

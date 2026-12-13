@@ -11,7 +11,8 @@ import '../timeline/waveform_painter.dart';
 enum _BrowserTab { images, audio, files }
 
 /// Region 2 (Top-Left): Flat monochrome Media, Image, Audio, and Layer/File
-/// Browser with [RepaintBoundary] thumbnails for butter-smooth scrolling.
+/// Browser supporting tactile Drag & Drop onto both the 2.5D Viewport and the
+/// Timeline tracks, plus quick layer creation and layer drag-reordering.
 class MediaBrowserPanel extends StatefulWidget {
   const MediaBrowserPanel({
     super.key,
@@ -29,13 +30,209 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
 
   StudioController get _studio => widget.controller;
 
+  Future<void> _showAddLayerSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: ParadoxColors.bgElevated,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: ParadoxColors.borderActive,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'إضافة طبقة جديدة',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: ParadoxColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _quickCreateTile(
+                    icon: Icons.add_photo_alternate_outlined,
+                    title: 'استيراد صورة',
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      _studio.importImageFromDevice();
+                    },
+                  ),
+                  _quickCreateTile(
+                    icon: Icons.audio_file_outlined,
+                    title: 'استيراد صوت',
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      _studio.importAudioFromDevice();
+                    },
+                  ),
+                  _quickCreateTile(
+                    icon: Icons.account_tree_outlined,
+                    title: 'مجموعة أب (Null)',
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      _studio.createEmptyGroupLayer();
+                    },
+                  ),
+                  _quickCreateTile(
+                    icon: Icons.graphic_eq_rounded,
+                    title: 'مسار صوتي جديد',
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      _studio.dispatch('add_audio_track', {
+                        'name':
+                            'مسار صوتي ${_studio.project.audioTracks.length + 1}',
+                      });
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'عناصر 2.5D جاهزة',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: ParadoxColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 82,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
+                    for (final entry in SampleAssetsGenerator
+                        .proceduralImagePresetsAr.entries)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 8),
+                        child: InkWell(
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            final res = _studio.dispatch('add_layer', {
+                              'name': entry.value,
+                              'proceduralPreset': entry.key,
+                              'z': 60.0,
+                              'width': 260.0,
+                              'height': 260.0,
+                              'startTime': _studio.currentTime,
+                            });
+                            final newId = res.data['layerId'] as String?;
+                            if (newId != null) _studio.selectLayer(newId);
+                          },
+                          borderRadius: BorderRadius.circular(10),
+                          child: Container(
+                            width: 96,
+                            decoration: BoxDecoration(
+                              color: ParadoxColors.bgDeep,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: ParadoxColors.borderSubtle,
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(
+                                  child: ClipRRect(
+                                    borderRadius: const BorderRadius.vertical(
+                                      top: Radius.circular(9),
+                                    ),
+                                    child: CustomPaint(
+                                      painter: _ProceduralThumbPainter(
+                                        preset: entry.key,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 5,
+                                    vertical: 3,
+                                  ),
+                                  child: Text(
+                                    entry.value,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      fontSize: 10,
+                                      color: ParadoxColors.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _quickCreateTile({
+    required IconData icon,
+    required String title,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        decoration: BoxDecoration(
+          color: ParadoxColors.bgInteractive,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: ParadoxColors.borderSubtle),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: ParadoxColors.textPrimary),
+            const SizedBox(width: 6),
+            Text(
+              title,
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                color: ParadoxColors.textPrimary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Container(
       color: ParadoxColors.bgSurface,
       child: Column(
         children: [
-          // Clean monochrome header
           Container(
             height: 36,
             padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -72,54 +269,15 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
                   onTap: _studio.importAudioFromDevice,
                 ),
                 const SizedBox(width: 4),
-                PopupMenuButton<String>(
-                  tooltip: 'إضافة عنصر 2.5D',
-                  padding: EdgeInsets.zero,
-                  onSelected: (preset) {
-                    final label = SampleAssetsGenerator
-                            .proceduralImagePresetsAr[preset] ??
-                        preset;
-                    final res = _studio.dispatch('add_layer', {
-                      'name': label,
-                      'proceduralPreset': preset,
-                      'z': 60.0,
-                      'width': 260.0,
-                      'height': 260.0,
-                    });
-                    final newId = res.data['layerId'] as String?;
-                    if (newId != null) _studio.selectLayer(newId);
-                  },
-                  itemBuilder: (_) => [
-                    for (final entry in SampleAssetsGenerator
-                        .proceduralImagePresetsAr.entries)
-                      PopupMenuItem<String>(
-                        value: entry.key,
-                        height: 34,
-                        child: Text(
-                          entry.value,
-                          style: const TextStyle(fontSize: 12, letterSpacing: 0),
-                        ),
-                      ),
-                  ],
-                  child: Container(
-                    width: 26,
-                    height: 26,
-                    decoration: BoxDecoration(
-                      color: ParadoxColors.bgInteractive,
-                      borderRadius: BorderRadius.circular(7),
-                    ),
-                    child: const Icon(
-                      Icons.add_rounded,
-                      size: 16,
-                      color: ParadoxColors.textPrimary,
-                    ),
-                  ),
+                _iconAction(
+                  icon: Icons.add_rounded,
+                  tooltip: 'إضافة طبقة جديدة',
+                  onTap: _showAddLayerSheet,
                 ),
               ],
             ),
           ),
 
-          // Monochrome Samsung pill segmented tabs
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
             child: Container(
@@ -134,18 +292,17 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
                 children: [
                   _segTab(_BrowserTab.images, 'الصور'),
                   _segTab(_BrowserTab.audio, 'الصوتيات'),
-                  _segTab(_BrowserTab.files, 'الملفات'),
+                  _segTab(_BrowserTab.files, 'الطبقات'),
                 ],
               ),
             ),
           ),
 
-          // Content
           Expanded(
             child: switch (_tab) {
               _BrowserTab.images => _buildImagesGrid(),
               _BrowserTab.audio => _buildAudioList(),
-              _BrowserTab.files => _buildFilesAndProjects(),
+              _BrowserTab.files => _buildLayersAndFiles(),
             },
           ),
         ],
@@ -197,82 +354,118 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
       );
     }
 
-    return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        crossAxisSpacing: 6,
-        mainAxisSpacing: 6,
-        childAspectRatio: 1.2,
-      ),
-      itemCount: images.length,
-      itemBuilder: (context, index) {
-        final asset = images[index];
-        return InkWell(
-          onTap: () => _studio.addImageAssetToStage(asset),
-          borderRadius: BorderRadius.circular(9),
-          child: Container(
-            decoration: BoxDecoration(
-              color: ParadoxColors.bgElevated,
-              borderRadius: BorderRadius.circular(9),
-              border: Border.all(color: ParadoxColors.borderSubtle),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: ClipRRect(
-                    borderRadius: const BorderRadius.vertical(
-                      top: Radius.circular(8),
-                    ),
-                    child: RepaintBoundary(
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          _AssetThumbnail(asset: asset),
-                          Positioned(
-                            top: 4,
-                            left: 4,
-                            child: Container(
-                              padding: const EdgeInsets.all(2),
-                              decoration: BoxDecoration(
-                                color: ParadoxColors.bgBlack
-                                    .withValues(alpha: 0.7),
-                                borderRadius: BorderRadius.circular(5),
-                              ),
-                              child: const Icon(
-                                Icons.add_rounded,
-                                size: 12,
-                                color: ParadoxColors.textPrimary,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 4,
-                  ),
-                  child: Text(
-                    asset.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 10.5,
-                      color: ParadoxColors.textPrimary,
-                      letterSpacing: 0,
-                    ),
-                  ),
-                ),
-              ],
+    return Column(
+      children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(10, 0, 10, 4),
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: Text(
+              'اضغط لإضافة فورية أو اسحب وأفلت على المستعرض أو التايم لاين',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 9.5,
+                color: ParadoxColors.textMuted,
+              ),
             ),
           ),
-        );
-      },
+        ),
+        Expanded(
+          child: GridView.builder(
+            padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              crossAxisSpacing: 6,
+              mainAxisSpacing: 6,
+              childAspectRatio: 1.18,
+            ),
+            itemCount: images.length,
+            itemBuilder: (context, index) {
+              final asset = images[index];
+              final card = _buildImageAssetCard(asset);
+              return LongPressDraggable<MediaAsset>(
+                data: asset,
+                delay: const Duration(milliseconds: 140),
+                dragAnchorStrategy: pointerDragAnchorStrategy,
+                feedback: Material(
+                  color: Colors.transparent,
+                  child: SizedBox(
+                    width: 118,
+                    height: 92,
+                    child: Opacity(opacity: 0.92, child: card),
+                  ),
+                ),
+                childWhenDragging: Opacity(opacity: 0.35, child: card),
+                child: InkWell(
+                  onTap: () => _studio.addImageAssetToStage(asset),
+                  borderRadius: BorderRadius.circular(9),
+                  child: card,
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildImageAssetCard(MediaAsset asset) {
+    return Container(
+      decoration: BoxDecoration(
+        color: ParadoxColors.bgElevated,
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: ParadoxColors.borderSubtle),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: ClipRRect(
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(8),
+              ),
+              child: RepaintBoundary(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    _AssetThumbnail(asset: asset),
+                    Positioned(
+                      top: 4,
+                      left: 4,
+                      child: Container(
+                        padding: const EdgeInsets.all(2),
+                        decoration: BoxDecoration(
+                          color: ParadoxColors.bgBlack.withValues(alpha: 0.72),
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: const Icon(
+                          Icons.drag_indicator_rounded,
+                          size: 12,
+                          color: ParadoxColors.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            child: Text(
+              asset.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 10.5,
+                color: ParadoxColors.textPrimary,
+                letterSpacing: 0,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -301,272 +494,286 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
         }
 
         final asset = audios[index];
-        return Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: ParadoxColors.bgElevated,
-            borderRadius: BorderRadius.circular(9),
-            border: Border.all(color: ParadoxColors.borderSubtle),
+        final card = _buildAudioCard(asset);
+        return LongPressDraggable<MediaAsset>(
+          data: asset,
+          delay: const Duration(milliseconds: 140),
+          dragAnchorStrategy: pointerDragAnchorStrategy,
+          feedback: Material(
+            color: Colors.transparent,
+            child: SizedBox(
+              width: 210,
+              child: Opacity(opacity: 0.92, child: card),
+            ),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(
-                    Icons.music_note_rounded,
-                    size: 13,
-                    color: ParadoxColors.accentCyan,
-                  ),
-                  const SizedBox(width: 5),
-                  Expanded(
-                    child: Text(
-                      asset.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: ParadoxColors.textPrimary,
-                        letterSpacing: 0,
-                      ),
-                    ),
-                  ),
-                  Text(
-                    '${asset.durationSeconds.toStringAsFixed(1)}ث',
-                    style: const TextStyle(
-                      fontSize: 10,
-                      color: ParadoxColors.textMuted,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              RepaintBoundary(
-                child: SizedBox(
-                  height: 22,
-                  width: double.infinity,
-                  child: CustomPaint(
-                    painter: WaveformPainter(
-                      peaks: asset.waveformPeaks,
-                      color: ParadoxColors.accentCyan,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  Expanded(
-                    child: InkWell(
-                      onTap: () => _studio.audioSyncService.previewAsset(asset),
-                      borderRadius: BorderRadius.circular(6),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        decoration: BoxDecoration(
-                          color: ParadoxColors.bgInteractive,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: const Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              Icons.play_arrow_rounded,
-                              size: 13,
-                              color: ParadoxColors.textPrimary,
-                            ),
-                            SizedBox(width: 3),
-                            Text(
-                              'معاينة',
-                              style: TextStyle(fontSize: 10.5, letterSpacing: 0),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: InkWell(
-                      onTap: () => _studio.addAudioAssetToTimeline(asset),
-                      borderRadius: BorderRadius.circular(6),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        decoration: BoxDecoration(
-                          color: ParadoxColors.bgHover,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: const Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              Icons.add_rounded,
-                              size: 13,
-                              color: ParadoxColors.textPrimary,
-                            ),
-                            SizedBox(width: 3),
-                            Text(
-                              'للتايم لاين',
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                color: ParadoxColors.textPrimary,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: 0,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
+          childWhenDragging: Opacity(opacity: 0.35, child: card),
+          child: card,
         );
       },
     );
   }
 
-  Widget _buildFilesAndProjects() {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: FilledButton.icon(
-                onPressed: _studio.saveCurrentProject,
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 7),
-                ),
-                icon: const Icon(Icons.save_outlined, size: 14),
-                label: const Text(
-                  'حفظ',
-                  style: TextStyle(fontSize: 11, letterSpacing: 0),
-                ),
+  Widget _buildAudioCard(MediaAsset asset) {
+    return Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: ParadoxColors.bgElevated,
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: ParadoxColors.borderSubtle),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.drag_indicator_rounded,
+                size: 13,
+                color: ParadoxColors.textMuted,
               ),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: _studio.pickAndOpenProject,
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 7),
-                ),
-                icon: const Icon(Icons.folder_open_outlined, size: 14),
-                label: const Text(
-                  'فتح ملف',
-                  style: TextStyle(fontSize: 11, letterSpacing: 0),
-                ),
+              const SizedBox(width: 4),
+              const Icon(
+                Icons.music_note_rounded,
+                size: 13,
+                color: ParadoxColors.accentCyan,
               ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        const Text(
-          'طبقات المشهد (حسب العمق Z)',
-          style: TextStyle(
-            fontSize: 10.5,
-            fontWeight: FontWeight.w600,
-            color: ParadoxColors.textMuted,
-            letterSpacing: 0,
-          ),
-        ),
-        const SizedBox(height: 4),
-        for (final layer in _studio.project.layers.reversed)
-          InkWell(
-            onTap: () => _studio.selectLayer(layer.id),
-            borderRadius: BorderRadius.circular(7),
-            child: Container(
-              margin: const EdgeInsets.only(bottom: 4),
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              decoration: BoxDecoration(
-                color: _studio.selectedLayerId == layer.id
-                    ? ParadoxColors.bgInteractive
-                    : ParadoxColors.bgElevated,
-                borderRadius: BorderRadius.circular(7),
-                border: Border.all(
-                  color: _studio.selectedLayerId == layer.id
-                      ? ParadoxColors.borderStrong
-                      : ParadoxColors.borderSubtle,
-                ),
-              ),
-              child: Row(
-                children: [
-                  if (layer.parentId != null) ...[
-                    const Icon(
-                      Icons.subdirectory_arrow_left_rounded,
-                      size: 12,
-                      color: ParadoxColors.textMuted,
-                    ),
-                    const SizedBox(width: 3),
-                  ],
-                  Expanded(
-                    child: Text(
-                      layer.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        color: ParadoxColors.textPrimary,
-                        letterSpacing: 0,
-                      ),
-                    ),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Text(
+                  asset.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: ParadoxColors.textPrimary,
+                    letterSpacing: 0,
                   ),
-                  Text(
-                    'Z ${layer.baseTransform.z.round()}',
-                    textDirection: TextDirection.ltr,
-                    style: const TextStyle(
-                      fontSize: 10,
-                      color: ParadoxColors.textMuted,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
-          ),
-
-        if (_studio.savedProjects.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          const Text(
-            'المشاريع المحفوظة',
-            style: TextStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w600,
-              color: ParadoxColors.textMuted,
-              letterSpacing: 0,
-            ),
-          ),
-          const SizedBox(height: 4),
-          for (final info in _studio.savedProjects)
-            ListTile(
-              dense: true,
-              visualDensity: VisualDensity.compact,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 6),
-              leading: const Icon(
-                Icons.description_outlined,
-                size: 15,
-                color: ParadoxColors.textSecondary,
-              ),
-              title: Text(
-                info.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 11.5),
-              ),
-              subtitle: Text(
-                '${info.layerCount} طبقات • ${(info.sizeBytes / 1024).toStringAsFixed(1)} KB',
+              Text(
+                '${asset.durationSeconds.toStringAsFixed(1)}ث',
                 style: const TextStyle(
                   fontSize: 10,
                   color: ParadoxColors.textMuted,
+                  fontFeatures: [FontFeature.tabularFigures()],
                 ),
               ),
-              onTap: () => _studio.openProjectFile(info.filePath),
+            ],
+          ),
+          const SizedBox(height: 6),
+          RepaintBoundary(
+            child: SizedBox(
+              height: 22,
+              width: double.infinity,
+              child: CustomPaint(
+                painter: WaveformPainter(
+                  peaks: asset.waveformPeaks,
+                  color: ParadoxColors.accentCyan,
+                ),
+              ),
             ),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: InkWell(
+                  onTap: () => _studio.audioSyncService.previewAsset(asset),
+                  borderRadius: BorderRadius.circular(6),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    decoration: BoxDecoration(
+                      color: ParadoxColors.bgInteractive,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.play_arrow_rounded,
+                          size: 13,
+                          color: ParadoxColors.textPrimary,
+                        ),
+                        SizedBox(width: 3),
+                        Text(
+                          'معاينة',
+                          style: TextStyle(fontSize: 10.5, letterSpacing: 0),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: InkWell(
+                  onTap: () => _studio.addAudioAssetToTimeline(asset),
+                  borderRadius: BorderRadius.circular(6),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    decoration: BoxDecoration(
+                      color: ParadoxColors.bgHover,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.add_rounded,
+                          size: 13,
+                          color: ParadoxColors.textPrimary,
+                        ),
+                        SizedBox(width: 3),
+                        Text(
+                          'للتايم لاين',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: ParadoxColors.textPrimary,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildLayersAndFiles() {
+    // Reorderable list of layers (displayed top-to-bottom reversed vs model order)
+    final reversedLayers = _studio.project.layers.reversed.toList();
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _showAddLayerSheet,
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                  ),
+                  icon: const Icon(Icons.add_rounded, size: 15),
+                  label: const Text(
+                    'طبقة جديدة',
+                    style: TextStyle(fontSize: 11, letterSpacing: 0),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              OutlinedButton.icon(
+                onPressed: _studio.createEmptyGroupLayer,
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                ),
+                icon: const Icon(Icons.account_tree_outlined, size: 14),
+                label: const Text(
+                  'مجموعة',
+                  style: TextStyle(fontSize: 11, letterSpacing: 0),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ReorderableListView.builder(
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+            buildDefaultDragHandles: false,
+            itemCount: reversedLayers.length,
+            onReorderItem: (oldIndex, newIndex) {
+              final movedLayer = reversedLayers[oldIndex];
+              final targetModelIndex =
+                  (reversedLayers.length - 1) - newIndex;
+              _studio.reorderImageLayer(movedLayer.id, targetModelIndex);
+            },
+            itemBuilder: (context, index) {
+              final layer = reversedLayers[index];
+              final selected = _studio.selectedLayerId == layer.id;
+              return Container(
+                key: ValueKey('layer_row_${layer.id}'),
+                margin: const EdgeInsets.only(bottom: 4),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? ParadoxColors.bgInteractive
+                      : ParadoxColors.bgElevated,
+                  borderRadius: BorderRadius.circular(7),
+                  border: Border.all(
+                    color: selected
+                        ? ParadoxColors.borderStrong
+                        : ParadoxColors.borderSubtle,
+                  ),
+                ),
+                child: InkWell(
+                  onTap: () => _studio.selectLayer(layer.id),
+                  borderRadius: BorderRadius.circular(7),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 6,
+                    ),
+                    child: Row(
+                      children: [
+                        ReorderableDragStartListener(
+                          index: index,
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 2),
+                            child: Icon(
+                              Icons.drag_handle_rounded,
+                              size: 15,
+                              color: ParadoxColors.textMuted,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        if (layer.parentId != null) ...[
+                          const Icon(
+                            Icons.subdirectory_arrow_left_rounded,
+                            size: 12,
+                            color: ParadoxColors.textMuted,
+                          ),
+                          const SizedBox(width: 2),
+                        ],
+                        Expanded(
+                          child: Text(
+                            layer.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: ParadoxColors.textPrimary,
+                              letterSpacing: 0,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          'Z ${layer.baseTransform.z.round()}',
+                          textDirection: TextDirection.ltr,
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: ParadoxColors.textMuted,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
       ],
     );
   }

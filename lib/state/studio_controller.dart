@@ -18,6 +18,7 @@ import '../services/asset_image_cache.dart';
 import '../services/audio_sync_service.dart';
 import '../services/frame_exporter_service.dart';
 import '../services/project_storage_service.dart';
+import '../services/video_exporter_service.dart';
 import 'stylus_controller.dart';
 
 /// Contextual tabs inside Region 3: «مخصص» (Bottom-Left Custom Panel).
@@ -47,6 +48,9 @@ class StudioController extends ChangeNotifier {
   }) : stylus = StylusController() {
     this.storageService = storageService ?? ProjectStorageService();
     exporterService = FrameExporterService(storageService: this.storageService);
+    videoExporterService = VideoExporterService(
+      storageService: this.storageService,
+    );
     audioSyncService = AudioSyncService(enabled: enableAudioPlayback);
     imageCache = AssetImageCache(
       onImageReady: (_) => _bumpCanvasRepaint(),
@@ -88,6 +92,7 @@ class StudioController extends ChangeNotifier {
   late final AudioSyncService audioSyncService;
   late final ProjectStorageService storageService;
   late final FrameExporterService exporterService;
+  late final VideoExporterService videoExporterService;
   late final AssetImageCache imageCache;
   final StylusController stylus;
 
@@ -127,12 +132,14 @@ class StudioController extends ChangeNotifier {
   bool _isExporting = false;
   int _exportDoneFrames = 0;
   int _exportTotalFrames = 0;
+  String _exportPhaseLabel = '';
   bool _cancelExportRequested = false;
   bool _libraryLoaded = false;
   List<SavedProjectInfo> _savedProjects = const [];
 
   // Getters
   ParadoxProject get project => commandEngine.project;
+  double get effectiveDuration => project.effectiveDuration;
   EvaluatedScene get evaluatedScene => evaluatedSceneNotifier.value;
   double get currentTime => _currentTime;
   int get currentFrame => (_currentTime * project.fps).round();
@@ -158,6 +165,7 @@ class StudioController extends ChangeNotifier {
   bool get isExporting => _isExporting;
   int get exportDoneFrames => _exportDoneFrames;
   int get exportTotalFrames => _exportTotalFrames;
+  String get exportPhaseLabel => _exportPhaseLabel;
   bool get libraryLoaded => _libraryLoaded;
   List<SavedProjectInfo> get savedProjects => _savedProjects;
 
@@ -303,10 +311,11 @@ class StudioController extends ChangeNotifier {
   // --- VSync-Aligned High-FPS Playback & Scrubbing ---
 
   /// Moves the playhead without rebuilding structural panels!
+  /// Unbounded forward so artists can scrub and drop clips at any timestamp.
   void seek(double timeSeconds, {bool notifyStructural = false}) {
-    final clamped = timeSeconds.clamp(0.0, project.duration);
-    _currentTime = clamped;
-    playheadNotifier.value = clamped;
+    final safeTime = timeSeconds < 0.0 ? 0.0 : timeSeconds;
+    _currentTime = safeTime;
+    playheadNotifier.value = safeTime;
     _recomputeEvaluatedScene();
     if (_isPlaying) {
       unawaited(
@@ -338,7 +347,8 @@ class StudioController extends ChangeNotifier {
 
   void play() {
     if (_isPlaying) return;
-    if (_currentTime >= project.duration - 0.01) {
+    final endLimit = project.effectiveDuration;
+    if (_currentTime >= endLimit - 0.01) {
       _currentTime = 0.0;
       playheadNotifier.value = 0.0;
     }
@@ -369,7 +379,6 @@ class StudioController extends ChangeNotifier {
     _playbackTicker = null;
     _lastTickerElapsed = null;
     unawaited(audioSyncService.pauseAll());
-    // Sync properties panel once playback stops
     notifyListeners();
   }
 
@@ -389,14 +398,15 @@ class StudioController extends ChangeNotifier {
         : (elapsed - _lastTickerElapsed!).inMicroseconds / 1000000.0;
     _lastTickerElapsed = elapsed;
 
+    final endLimit = project.effectiveDuration;
     var nextTime = _currentTime + dt.clamp(0.0, 0.08);
     var looped = false;
-    if (nextTime >= project.duration) {
+    if (nextTime >= endLimit) {
       if (_loop) {
-        nextTime = nextTime % project.duration;
+        nextTime = endLimit > 0.05 ? nextTime % endLimit : 0.0;
         looped = true;
       } else {
-        nextTime = project.duration;
+        nextTime = endLimit;
         _currentTime = nextTime;
         playheadNotifier.value = nextTime;
         _recomputeEvaluatedScene();
@@ -507,7 +517,7 @@ class StudioController extends ChangeNotifier {
     }
 
     final remainingDur =
-        (project.duration - _currentTime).clamp(1.2, project.duration);
+        (project.effectiveDuration - _currentTime).clamp(2.5, 30.0);
     final fitted = PathFitter.fitStylusStroke(
       samples,
       startTime: _currentTime,
@@ -579,7 +589,17 @@ class StudioController extends ChangeNotifier {
     }
   }
 
-  void addImageAssetToStage(MediaAsset asset) {
+  void addImageAssetToStage(
+    MediaAsset asset, {
+    double x = 0.0,
+    double y = 0.0,
+    double z = 40.0,
+    double? startTime,
+    double? spanDuration,
+  }) {
+    final start = (startTime ?? _currentTime).clamp(0.0, double.infinity);
+    final dur = spanDuration ??
+        (start < 0.05 ? project.effectiveDuration.clamp(5.0, 30.0) : 5.0);
     final res = dispatch(
       'add_layer',
       {
@@ -587,9 +607,11 @@ class StudioController extends ChangeNotifier {
         'assetId': asset.id,
         'width': asset.width.toDouble().clamp(160.0, 900.0),
         'height': asset.height.toDouble().clamp(160.0, 900.0),
-        'z': 40.0,
-        'startTime': 0.0,
-        'endTime': project.duration,
+        'x': x,
+        'y': y,
+        'z': z,
+        'startTime': start,
+        'endTime': start + dur,
       },
       source: 'ui',
     );
@@ -599,8 +621,41 @@ class StudioController extends ChangeNotifier {
     }
   }
 
-  void addAudioAssetToTimeline(MediaAsset asset) {
-    String? trackId = _selectedAudioTrackId ??
+  void createEmptyGroupLayer({String? name}) {
+    final start = _currentTime;
+    final dur = start < 0.05 ? project.effectiveDuration.clamp(5.0, 30.0) : 5.0;
+    final res = dispatch(
+      'add_layer',
+      {
+        'name': name ?? 'مجموعة أب ${project.layers.length + 1}',
+        'isGroup': true,
+        'z': 0.0,
+        'startTime': start,
+        'endTime': start + dur,
+      },
+      source: 'ui',
+    );
+    final newId = res.data['layerId'] as String?;
+    if (newId != null) {
+      selectLayer(newId);
+    }
+  }
+
+  void reorderImageLayer(String layerId, int newIndex) {
+    dispatch(
+      'reorder_layer',
+      {'layerId': layerId, 'newIndex': newIndex},
+      source: 'ui',
+    );
+  }
+
+  void addAudioAssetToTimeline(
+    MediaAsset asset, {
+    String? targetTrackId,
+    double? startTime,
+  }) {
+    String? trackId = targetTrackId ??
+        _selectedAudioTrackId ??
         (project.audioTracks.isNotEmpty ? project.audioTracks.first.id : null);
     if (trackId == null) {
       final created = dispatch(
@@ -611,15 +666,14 @@ class StudioController extends ChangeNotifier {
       trackId = created.data['trackId'] as String?;
     }
     if (trackId == null) return;
+    final start = (startTime ?? _currentTime).clamp(0.0, double.infinity);
     final clipRes = dispatch(
       'add_audio_clip',
       {
         'trackId': trackId,
         'assetId': asset.id,
-        'startTime': _currentTime,
-        'duration': asset.durationSeconds > 0.2
-            ? asset.durationSeconds.clamp(0.5, project.duration)
-            : 3.5,
+        'startTime': start,
+        'duration': asset.durationSeconds > 0.2 ? asset.durationSeconds : 3.5,
       },
       source: 'ui',
     );
@@ -914,6 +968,49 @@ class StudioController extends ChangeNotifier {
     }
   }
 
+  Future<VideoExportResult?> exportMp4Video(
+    VideoExportSettings settings,
+  ) async {
+    if (_isExporting) return null;
+    pause();
+    _isExporting = true;
+    _cancelExportRequested = false;
+    _exportDoneFrames = 0;
+    final start = settings.startSeconds ?? 0.0;
+    final end = settings.endSeconds ?? project.effectiveDuration;
+    final dur = (end - start).clamp(0.5, 36000.0);
+    _exportTotalFrames = (dur * settings.fps).ceil();
+    _exportPhaseLabel = 'تهيئة تصدير الفيديو...';
+    notifyListeners();
+
+    try {
+      final result = await videoExporterService.exportMp4Video(
+        project: project,
+        imageCache: imageCache,
+        settings: settings,
+        onProgress: (done, total, phase) {
+          _exportDoneFrames = done;
+          _exportTotalFrames = total;
+          _exportPhaseLabel = phase;
+          notifyListeners();
+        },
+        isCancelled: () => _cancelExportRequested,
+      );
+      final sizeMb = (result.fileSizeBytes / (1024 * 1024)).toStringAsFixed(1);
+      _statusBanner = result.galleryUri != null
+          ? 'تم تصدير الفيديو MP4 ($sizeMb MB) وحفظه في المعرض (Movies/Paradox)'
+          : 'تم تصدير الفيديو MP4 ($sizeMb MB) في ${result.outputPath}';
+      return result;
+    } catch (e) {
+      _statusBanner = 'تعذر تصدير الفيديو MP4: $e';
+      return null;
+    } finally {
+      _isExporting = false;
+      _exportPhaseLabel = '';
+      notifyListeners();
+    }
+  }
+
   Future<ExportBundleResult?> exportAnimationBundle({
     int? fps,
     double resolutionScale = 0.5,
@@ -923,7 +1020,9 @@ class StudioController extends ChangeNotifier {
     _isExporting = true;
     _cancelExportRequested = false;
     _exportDoneFrames = 0;
-    _exportTotalFrames = (project.duration * (fps ?? project.fps)).ceil();
+    _exportTotalFrames =
+        (project.effectiveDuration * (fps ?? project.fps)).ceil();
+    _exportPhaseLabel = 'تصدير إطارات PNG...';
     notifyListeners();
 
     try {
@@ -947,6 +1046,7 @@ class StudioController extends ChangeNotifier {
       return null;
     } finally {
       _isExporting = false;
+      _exportPhaseLabel = '';
       notifyListeners();
     }
   }
@@ -960,10 +1060,6 @@ class StudioController extends ChangeNotifier {
   void _handleProjectChanged(ParadoxProject next, int version) {
     if (_selectedLayerId != null && next.findLayer(_selectedLayerId!) == null) {
       _selectedLayerId = next.layers.isNotEmpty ? next.layers.last.id : null;
-    }
-    if (_currentTime > next.duration) {
-      _currentTime = next.duration;
-      playheadNotifier.value = _currentTime;
     }
     _hasUnsavedChanges = true;
     _recomputeEvaluatedScene();

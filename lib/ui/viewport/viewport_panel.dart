@@ -10,6 +10,7 @@ import '../../core/math/bezier_curve.dart';
 import '../../core/math/path_fitter.dart';
 import '../../core/models/keyframe.dart';
 import '../../core/models/layer_node.dart';
+import '../../core/models/media_asset.dart';
 import '../../state/studio_controller.dart';
 import '../../state/stylus_controller.dart';
 import 'scene_renderer.dart';
@@ -535,35 +536,96 @@ class _ViewportPanelState extends State<ViewportPanel> {
           final size = constraints.biggest;
           final metrics = _computeMetrics(size);
 
-          return Stack(
-            children: [
-              // Isolated RepaintBoundary Canvas (repaints directly at 60–120fps)
-              Positioned.fill(
-                child: MouseRegion(
-                  onExit: (_) => _studio.stylus.clearHover(),
-                  child: Listener(
-                    behavior: HitTestBehavior.opaque,
-                    onPointerHover: (e) => _handlePointerHover(e, metrics),
-                    onPointerDown: (e) => _handlePointerDown(e, metrics),
-                    onPointerMove: (e) => _handlePointerMove(e, metrics),
-                    onPointerUp: _handlePointerUp,
-                    onPointerCancel: _handlePointerUp,
-                    child: RepaintBoundary(
-                      child: CustomPaint(
-                        size: size,
-                        isComplex: true,
-                        willChange: true,
-                        painter: _ViewportCompositePainter(
-                          studio: _studio,
-                          metrics: metrics,
-                          activeStroke: _activeStroke,
-                          repaint: _canvasRepaintListenable,
+          return DragTarget<MediaAsset>(
+            onWillAcceptWithDetails: (details) =>
+                details.data.type == MediaAssetType.image,
+            onAcceptWithDetails: (details) {
+              final box = context.findRenderObject() as RenderBox?;
+              if (box == null) {
+                _studio.addImageAssetToStage(details.data);
+                return;
+              }
+              final localDrop = box.globalToLocal(details.offset);
+              final stagePos = _localToStageCentered(localDrop, metrics);
+              final worldPos = _stageToWorldXY(stagePos, 40.0);
+              _studio.addImageAssetToStage(
+                details.data,
+                x: worldPos.x,
+                y: worldPos.y,
+                z: 40.0,
+              );
+            },
+            builder: (context, candidateData, rejectedData) {
+              final isDragHovering = candidateData.isNotEmpty;
+              return Stack(
+                children: [
+                  // Isolated RepaintBoundary Canvas (repaints directly at 60–120fps)
+                  Positioned.fill(
+                    child: MouseRegion(
+                      onExit: (_) => _studio.stylus.clearHover(),
+                      child: Listener(
+                        behavior: HitTestBehavior.opaque,
+                        onPointerHover: (e) => _handlePointerHover(e, metrics),
+                        onPointerDown: (e) => _handlePointerDown(e, metrics),
+                        onPointerMove: (e) => _handlePointerMove(e, metrics),
+                        onPointerUp: _handlePointerUp,
+                        onPointerCancel: _handlePointerUp,
+                        child: RepaintBoundary(
+                          child: CustomPaint(
+                            size: size,
+                            isComplex: true,
+                            willChange: true,
+                            painter: _ViewportCompositePainter(
+                              studio: _studio,
+                              metrics: metrics,
+                              activeStroke: _activeStroke,
+                              repaint: _canvasRepaintListenable,
+                            ),
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              ),
+
+                  if (isDragHovering)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: Container(
+                          margin: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.04),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: ParadoxColors.accentPrimary,
+                              width: 1.5,
+                            ),
+                          ),
+                          alignment: Alignment.center,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: ParadoxColors.bgElevated
+                                  .withValues(alpha: 0.94),
+                              borderRadius: BorderRadius.circular(99),
+                              border: Border.all(
+                                color: ParadoxColors.borderStrong,
+                              ),
+                            ),
+                            child: const Text(
+                              'أفلت الصورة هنا لإضافتها كطبقة 2.5D في هذا الموضع',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: ParadoxColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
 
               // Minimal Samsung Notes-style top-left zoom & canvas toggles pill
               Positioned(
@@ -700,7 +762,9 @@ class _ViewportPanelState extends State<ViewportPanel> {
                     ),
                   ),
                 ),
-            ],
+                ],
+              );
+            },
           );
         },
       ),

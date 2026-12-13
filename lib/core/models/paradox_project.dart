@@ -46,7 +46,38 @@ class ParadoxProject {
   final Camera25D camera;
   final Map<String, dynamic> metadata;
 
-  int get totalFrames => (duration * fps).round();
+  /// Dynamic project duration automatically determined by the furthest clip,
+  /// image layer span, audio clip, camera keyframe, or motion path node.
+  ///
+  /// There is no fixed ceiling — placing or extending any clip automatically
+  /// expands the video length.
+  double get effectiveDuration {
+    var maxEnd = 0.0;
+    for (final layer in layers) {
+      if (layer.endTime > maxEnd) maxEnd = layer.endTime;
+      for (final track in layer.tracks.values) {
+        for (final kf in track) {
+          if (kf.time > maxEnd) maxEnd = kf.time;
+        }
+      }
+      for (final node in layer.motionPath) {
+        if (node.time > maxEnd) maxEnd = node.time;
+      }
+    }
+    for (final track in camera.tracks.values) {
+      for (final kf in track) {
+        if (kf.time > maxEnd) maxEnd = kf.time;
+      }
+    }
+    for (final audioTrack in audioTracks) {
+      for (final clip in audioTrack.clips) {
+        if (clip.endTime > maxEnd) maxEnd = clip.endTime;
+      }
+    }
+    return maxEnd > 0.1 ? maxEnd : (duration > 0.1 ? duration : 5.0);
+  }
+
+  int get totalFrames => (effectiveDuration * fps).ceil();
 
   MediaAsset? findAsset(String assetId) {
     for (final a in assets) {
@@ -112,7 +143,7 @@ class ParadoxProject {
           'width': stageWidth,
           'height': stageHeight,
           'fps': fps,
-          'duration': duration,
+          'duration': effectiveDuration,
           'backgroundColor': backgroundColorValue,
         },
         'camera': camera.toJson(),
@@ -131,6 +162,7 @@ class ParadoxProject {
 
   factory ParadoxProject.fromJson(Map<String, dynamic> json) {
     final stage = json['stage'] as Map<String, dynamic>? ?? const {};
+    final rawDuration = (stage['duration'] as num?)?.toDouble() ?? 8.0;
     return ParadoxProject(
       schemaVersion: (json['schemaVersion'] as String?) ?? '1.0.0',
       id: (json['id'] as String?) ?? 'proj_default',
@@ -139,7 +171,7 @@ class ParadoxProject {
       stageWidth: (stage['width'] as num?)?.toInt() ?? 1280,
       stageHeight: (stage['height'] as num?)?.toInt() ?? 720,
       fps: ((stage['fps'] as num?)?.toInt() ?? 30).clamp(12, 120),
-      duration: ((stage['duration'] as num?)?.toDouble() ?? 8.0).clamp(1.0, 600.0),
+      duration: rawDuration > 0.1 ? rawDuration : 5.0,
       backgroundColorValue:
           (stage['backgroundColor'] as num?)?.toInt() ?? 0xFF0A0D16,
       camera: json['camera'] is Map<String, dynamic>

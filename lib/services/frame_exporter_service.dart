@@ -73,7 +73,8 @@ class FrameExporterService {
     await _preloadAllImages(project, imageCache);
 
     final fps = (overrideFps ?? project.fps).clamp(12, 60);
-    final totalFrames = (project.duration * fps).ceil().clamp(1, 3600);
+    final duration = project.effectiveDuration;
+    final totalFrames = (duration * fps).ceil().clamp(1, 360000);
     final outW = (project.stageWidth * resolutionScale).round().clamp(160, 3840);
     final outH = (project.stageHeight * resolutionScale).round().clamp(90, 2160);
 
@@ -109,7 +110,7 @@ class FrameExporterService {
         final wavBytes = SampleAssetsGenerator.generateProceduralWav(
           asset.proceduralPreset!,
           durationSeconds:
-              asset.durationSeconds > 0.5 ? asset.durationSeconds : project.duration,
+              asset.durationSeconds > 0.5 ? asset.durationSeconds : duration,
         );
         final outAudio = File(p.join(audioDir.path, '${asset.id}.wav'));
         await outAudio.writeAsBytes(wavBytes);
@@ -136,7 +137,7 @@ class FrameExporterService {
       'width': outW,
       'height': outH,
       'fps': fps,
-      'durationSeconds': project.duration,
+      'durationSeconds': duration,
       'renderedFrames': rendered,
       'framesPattern': 'frames/frame_%04d.png',
       'audioAssets': exportedAudioAssets,

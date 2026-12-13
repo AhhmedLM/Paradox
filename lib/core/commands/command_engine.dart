@@ -322,10 +322,11 @@ class CommandEngine {
         return _ApplyOutcome.readOnly('تمت قراءة حالة المشروع.', data: data);
 
       case 'update_project':
+        final rawDur = (p['duration'] as num?)?.toDouble();
         final next = current.copyWith(
           name: p['name'] as String?,
           description: p['description'] as String?,
-          duration: (p['duration'] as num?)?.toDouble().clamp(1.0, 600.0),
+          duration: rawDur != null && rawDur > 0.1 ? rawDur : null,
           fps: (p['fps'] as num?)?.toInt().clamp(12, 120),
           stageWidth: (p['stageWidth'] as num?)?.toInt().clamp(320, 4096),
           stageHeight: (p['stageHeight'] as num?)?.toInt().clamp(240, 4096),
@@ -394,59 +395,64 @@ class CommandEngine {
         if (current.findLayer(layerId) != null) {
           return _ApplyOutcome.error('duplicate_id', 'معرف الطبقة $layerId موجود بالفعل.');
         }
+        final isGroup = (p['isGroup'] as bool?) ?? false;
         var assets = current.assets;
         var assetId = p['assetId'] as String?;
         final preset = p['proceduralPreset'] as String?;
-        if ((assetId == null || current.findAsset(assetId) == null) &&
-            preset != null) {
-          final existing = assets.where((a) => a.proceduralPreset == preset).toList();
-          if (existing.isNotEmpty) {
-            assetId = existing.first.id;
-          } else {
-            final newAssetId = _nextId('asset');
-            assets = [
-              ...assets,
-              MediaAsset(
-                id: newAssetId,
-                name: name,
-                type: MediaAssetType.image,
-                proceduralPreset: preset,
-              ),
-            ];
-            assetId = newAssetId;
+        if (isGroup) {
+          assetId = '';
+        } else {
+          if ((assetId == null || current.findAsset(assetId) == null) &&
+              preset != null) {
+            final existing =
+                assets.where((a) => a.proceduralPreset == preset).toList();
+            if (existing.isNotEmpty) {
+              assetId = existing.first.id;
+            } else {
+              final newAssetId = _nextId('asset');
+              assets = [
+                ...assets,
+                MediaAsset(
+                  id: newAssetId,
+                  name: name,
+                  type: MediaAssetType.image,
+                  proceduralPreset: preset,
+                ),
+              ];
+              assetId = newAssetId;
+            }
           }
+          assetId ??= assets
+                  .where((a) => a.type == MediaAssetType.image)
+                  .map((a) => a.id)
+                  .firstOrNull ??
+              '';
         }
-        assetId ??= assets
-            .where((a) => a.type == MediaAssetType.image)
-            .map((a) => a.id)
-            .firstOrNull ??
-            '';
 
         final parentId = p['parentId'] as String?;
         if (parentId != null && current.findLayer(parentId) == null) {
           return _ApplyOutcome.error('parent_not_found', 'الطبقة الأب غير موجودة.');
         }
 
-        final palette = [
-          0xFF5B8CFF,
-          0xFF10B981,
-          0xFFF59E0B,
-          0xFFEC4899,
-          0xFF8B5CF6,
-          0xFF14B8A6,
-        ];
-        final colorVal = (p['accentColor'] as num?)?.toInt() ??
-            palette[current.layers.length % palette.length];
+        final colorVal = (p['accentColor'] as num?)?.toInt() ?? 0xFFA3A3A3;
+        final rawStart = (p['startTime'] as num?)?.toDouble() ?? 0.0;
+        final startTime = rawStart < 0.0 ? 0.0 : rawStart;
+        final rawEnd = (p['endTime'] as num?)?.toDouble();
+        final endTime = rawEnd != null
+            ? math.max(startTime + 0.25, rawEnd)
+            : (startTime > 0.01
+                ? startTime + 5.0
+                : math.max(5.0, current.effectiveDuration));
 
         final layer = ImageLayer(
           id: layerId,
           name: name,
           assetId: assetId,
           parentId: parentId,
-          width: (p['width'] as num?)?.toDouble() ?? 340.0,
-          height: (p['height'] as num?)?.toDouble() ?? 340.0,
-          startTime: (p['startTime'] as num?)?.toDouble() ?? 0.0,
-          endTime: (p['endTime'] as num?)?.toDouble() ?? current.duration,
+          width: (p['width'] as num?)?.toDouble() ?? (isGroup ? 160.0 : 340.0),
+          height: (p['height'] as num?)?.toDouble() ?? (isGroup ? 160.0 : 340.0),
+          startTime: startTime,
+          endTime: endTime,
           accentColorValue: colorVal,
           orientToPath: (p['orientToPath'] as bool?) ?? false,
           baseTransform: Transform25D(
@@ -490,6 +496,14 @@ class CommandEngine {
           pivotY: (p['pivotY'] as num?)?.toDouble(),
           opacity: (p['opacity'] as num?)?.toDouble().clamp(0.0, 1.0),
         );
+        final rawStart = (p['startTime'] as num?)?.toDouble();
+        final rawEnd = (p['endTime'] as num?)?.toDouble();
+        final nextStart =
+            rawStart != null ? math.max(0.0, rawStart) : target.startTime;
+        final nextEnd = rawEnd != null
+            ? math.max(nextStart + 0.2, rawEnd)
+            : math.max(nextStart + 0.2, target.endTime);
+
         final updated = target.copyWith(
           name: p['name'] as String?,
           visible: p['visible'] as bool?,
@@ -497,8 +511,8 @@ class CommandEngine {
           orientToPath: p['orientToPath'] as bool?,
           width: (p['width'] as num?)?.toDouble(),
           height: (p['height'] as num?)?.toDouble(),
-          startTime: (p['startTime'] as num?)?.toDouble(),
-          endTime: (p['endTime'] as num?)?.toDouble(),
+          startTime: nextStart,
+          endTime: nextEnd,
           accentColorValue: (p['accentColor'] as num?)?.toInt(),
           baseTransform: updatedTransform,
         );
@@ -507,6 +521,67 @@ class CommandEngine {
           next,
           'تم تحديث الطبقة «${updated.name}».',
           data: {'layerId': updated.id},
+        );
+
+      case 'move_layer_span':
+        final layerId = p['layerId'] as String?;
+        final target = layerId == null ? null : current.findLayer(layerId);
+        if (target == null) {
+          return _ApplyOutcome.error('layer_not_found', 'الطبقة غير موجودة.');
+        }
+        final requestedStart = (p['startTime'] as num?)?.toDouble();
+        if (requestedStart == null) {
+          return _ApplyOutcome.error('missing_start', 'حدد startTime.');
+        }
+        final safeStart = math.max(0.0, requestedStart);
+        final delta = safeStart - target.startTime;
+        final span = math.max(0.25, target.endTime - target.startTime);
+        final shiftKeys = (p['shiftKeyframes'] as bool?) ?? true;
+
+        var nextTracks = target.tracks;
+        var nextPath = target.motionPath;
+        if (shiftKeys && delta.abs() > 1e-4) {
+          nextTracks = {
+            for (final entry in target.tracks.entries)
+              entry.key: [
+                for (final kf in entry.value)
+                  kf.copyWith(time: math.max(0.0, kf.time + delta)),
+              ],
+          };
+          nextPath = [
+            for (final node in target.motionPath)
+              node.copyWith(time: math.max(0.0, node.time + delta)),
+          ];
+        }
+
+        final updated = target.copyWith(
+          startTime: safeStart,
+          endTime: safeStart + span,
+          tracks: nextTracks,
+          motionPath: nextPath,
+        );
+        return _ApplyOutcome.mutated(
+          _replaceLayer(current, updated),
+          'تم تحريك توقيت الطبقة «${target.name}».',
+        );
+
+      case 'reorder_layer':
+        final layerId = p['layerId'] as String?;
+        final newIndex = (p['newIndex'] as num?)?.toInt();
+        if (layerId == null || newIndex == null) {
+          return _ApplyOutcome.error('invalid_reorder', 'حدد layerId و newIndex.');
+        }
+        final list = List<ImageLayer>.from(current.layers);
+        final oldIndex = list.indexWhere((l) => l.id == layerId);
+        if (oldIndex < 0) {
+          return _ApplyOutcome.error('layer_not_found', 'الطبقة غير موجودة.');
+        }
+        final item = list.removeAt(oldIndex);
+        final clampedNew = newIndex.clamp(0, list.length);
+        list.insert(clampedNew, item);
+        return _ApplyOutcome.mutated(
+          current.copyWith(layers: list),
+          'تمت إعادة ترتيب الطبقة «${item.name}».',
         );
 
       case 'delete_layer':
@@ -582,7 +657,7 @@ class CommandEngine {
             'بيانات مفتاح الحركة غير مكتملة (layerId, property, time, value).',
           );
         }
-        final clampedTime = time.clamp(0.0, current.duration);
+        final clampedTime = math.max(0.0, time);
         final easing = _parseEasing(p['easing']);
         final nextTracks = Map<AnimProperty, List<ScalarKeyframe>>.from(
           target.tracks,
@@ -731,8 +806,9 @@ class CommandEngine {
         }
         final nodes = List<MotionPathNode>.from(target.motionPath);
         final cur = nodes[nodeIndex];
+        final rawNodeTime = (p['time'] as num?)?.toDouble();
         nodes[nodeIndex] = cur.copyWith(
-          time: (p['time'] as num?)?.toDouble().clamp(0.0, current.duration),
+          time: rawNodeTime != null ? math.max(0.0, rawNodeTime) : null,
           position: p['position'] is Map<String, dynamic>
               ? Vec3.fromJson(p['position'] as Map<String, dynamic>)
               : Vec3(
@@ -789,7 +865,7 @@ class CommandEngine {
         if (prop == null || time == null || value == null) {
           return _ApplyOutcome.error('invalid_camera_kf', 'بيانات مفتاح الكاميرا غير مكتملة.');
         }
-        final clampedTime = time.clamp(0.0, current.duration);
+        final clampedTime = math.max(0.0, time);
         final easing = _parseEasing(p['easing']);
         final nextTracks = Map<CameraProperty, List<ScalarKeyframe>>.from(
           current.camera.tracks,
@@ -841,7 +917,7 @@ class CommandEngine {
           id: (p['id'] as String?) ?? _nextId('audio_track'),
           name: (p['name'] as String?) ?? 'مسار صوتي ${current.audioTracks.length + 1}',
           volume: ((p['volume'] as num?)?.toDouble() ?? 1.0).clamp(0.0, 2.0),
-          colorValue: (p['color'] as num?)?.toInt() ?? 0xFF22D3EE,
+          colorValue: (p['color'] as num?)?.toInt() ?? 0xFFA6B4C4,
         );
         return _ApplyOutcome.mutated(
           current.copyWith(audioTracks: [...current.audioTracks, track]),
@@ -891,16 +967,16 @@ class CommandEngine {
             'تأكد من وجود المسار الصوتي وملف الصوت المحدد.',
           );
         }
+        final rawAudioStart = (p['startTime'] as num?)?.toDouble() ?? 0.0;
+        final rawAudioDur = (p['duration'] as num?)?.toDouble() ??
+            (asset.durationSeconds > 0 ? asset.durationSeconds : 3.0);
         final clip = AudioClip(
           id: (p['id'] as String?) ?? _nextId('clip'),
           assetId: asset.id,
           name: (p['name'] as String?) ?? asset.name,
-          startTime: ((p['startTime'] as num?)?.toDouble() ?? 0.0)
-              .clamp(0.0, current.duration),
-          duration: ((p['duration'] as num?)?.toDouble() ??
-                  (asset.durationSeconds > 0 ? asset.durationSeconds : 3.0))
-              .clamp(0.1, current.duration),
-          trimStart: (p['trimStart'] as num?)?.toDouble() ?? 0.0,
+          startTime: math.max(0.0, rawAudioStart),
+          duration: math.max(0.1, rawAudioDur),
+          trimStart: math.max(0.0, (p['trimStart'] as num?)?.toDouble() ?? 0.0),
           volume: ((p['volume'] as num?)?.toDouble() ?? 1.0).clamp(0.0, 2.0),
           fadeIn: (p['fadeIn'] as num?)?.toDouble() ?? 0.15,
           fadeOut: (p['fadeOut'] as num?)?.toDouble() ?? 0.2,
@@ -923,12 +999,13 @@ class CommandEngine {
         final nextClips = track.clips.map((c) {
           if (c.id != clipId) return c;
           found = true;
+          final s = (p['startTime'] as num?)?.toDouble();
+          final d = (p['duration'] as num?)?.toDouble();
+          final ts = (p['trimStart'] as num?)?.toDouble();
           return c.copyWith(
-            startTime: (p['startTime'] as num?)
-                ?.toDouble()
-                .clamp(0.0, current.duration),
-            duration: (p['duration'] as num?)?.toDouble().clamp(0.1, current.duration),
-            trimStart: (p['trimStart'] as num?)?.toDouble().clamp(0.0, 600.0),
+            startTime: s != null ? math.max(0.0, s) : null,
+            duration: d != null ? math.max(0.1, d) : null,
+            trimStart: ts != null ? math.max(0.0, ts) : null,
             volume: (p['volume'] as num?)?.toDouble().clamp(0.0, 2.0),
             fadeIn: (p['fadeIn'] as num?)?.toDouble().clamp(0.0, 10.0),
             fadeOut: (p['fadeOut'] as num?)?.toDouble().clamp(0.0, 10.0),
@@ -982,7 +1059,7 @@ class CommandEngine {
             ),
           );
         }
-        final dur = current.duration;
+        final dur = current.effectiveDuration;
         final nextCam = current.camera.copyWith(
           tracks: {
             ...current.camera.tracks,
@@ -1019,7 +1096,7 @@ class CommandEngine {
         final dz = (p['depthWave'] as num?)?.toDouble() ?? 75.0;
         final pattern = (p['pattern'] as String?) ?? 'figure8';
         final baseZ = target.baseTransform.z;
-        final dur = current.duration;
+        final dur = current.effectiveDuration;
 
         final List<MotionPathNode> nodes;
         if (pattern == 'arc') {

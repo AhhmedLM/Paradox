@@ -69,7 +69,7 @@ class SceneEvaluator {
   const SceneEvaluator._();
 
   static EvaluatedScene evaluate(ParadoxProject project, double time) {
-    final t = time.clamp(0.0, project.duration);
+    final t = time < 0.0 ? 0.0 : time;
     final camera = project.camera.evaluateAt(t);
 
     final layerMap = <String, ImageLayer>{

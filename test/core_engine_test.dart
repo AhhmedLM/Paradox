@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:paradox/core/commands/command_engine.dart';
+import 'package:paradox/core/engine/audio_pcm_mixer.dart';
 import 'package:paradox/core/engine/sample_assets_generator.dart';
 import 'package:paradox/core/engine/scene_evaluator.dart';
 import 'package:paradox/core/engine/wav_waveform_extractor.dart';
@@ -119,6 +121,49 @@ void main() {
       expect(extracted.peaks.length, 48);
       expect(extracted.durationSeconds, closeTo(2.0, 0.05));
       expect(extracted.peaks.reduce(math.max), greaterThan(0.25));
+    });
+
+    test('effectiveDuration auto-expands unboundedly to furthest clip and AudioPcmMixer mixes PCM audio', () async {
+      final project = ParadoxProject.createDemoProject();
+      expect(project.effectiveDuration, closeTo(8.0, 0.01));
+
+      final engine = CommandEngine(initialProject: project);
+      // Place a new layer at 120s..135s (far beyond initial 8s, zero hard cap!)
+      final addRes = engine.execute('add_layer', {
+        'id': 'far_layer',
+        'name': 'لقطة بعيدة',
+        'proceduralPreset': 'floating_crystal',
+        'startTime': 120.0,
+        'endTime': 135.0,
+      });
+      expect(addRes.ok, isTrue);
+      expect(engine.project.effectiveDuration, closeTo(135.0, 0.01));
+
+      // Move layer span further right to 150s -> effectiveDuration becomes 165s
+      final moveRes = engine.execute('move_layer_span', {
+        'layerId': 'far_layer',
+        'startTime': 150.0,
+      });
+      expect(moveRes.ok, isTrue);
+      expect(engine.project.effectiveDuration, closeTo(165.0, 0.01));
+
+      // Reorder layer works cleanly
+      final reorderRes = engine.execute('reorder_layer', {
+        'layerId': 'far_layer',
+        'newIndex': 0,
+      });
+      expect(reorderRes.ok, isTrue);
+      expect(engine.project.layers.first.id, 'far_layer');
+
+      // Mix 1.5s of project audio into 16-bit PCM stream for MP4 AAC muxing
+      final pcm = await AudioPcmMixer.mixProjectAudio(
+        project: project,
+        startSeconds: 0.0,
+        endSeconds: 1.5,
+        sampleRate: 22050,
+      );
+      expect(pcm, isNotNull);
+      expect(pcm!.length, closeTo(22050 * 1.5 * 2, 16));
     });
   });
 }

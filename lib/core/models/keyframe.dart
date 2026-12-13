@@ -64,17 +64,19 @@ class ScalarKeyframe {
         'easing': easing.toJson(),
       };
 
-  factory ScalarKeyframe.fromJson(Map<String, dynamic> json) => ScalarKeyframe(
-        id: (json['id'] as String?) ??
-            'kf_${((json['time'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(3)}',
-        time: ((json['time'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 3600.0),
-        value: (json['value'] as num?)?.toDouble() ?? 0.0,
-        easing: json['easing'] is Map<String, dynamic>
-            ? CubicBezierEasing.fromJson(json['easing'] as Map<String, dynamic>)
-            : (json['easing'] is String
-                ? CubicBezierEasing.fromPreset(json['easing'] as String)
-                : CubicBezierEasing.smooth),
-      );
+  factory ScalarKeyframe.fromJson(Map<String, dynamic> json) {
+    final rawTime = (json['time'] as num?)?.toDouble() ?? 0.0;
+    return ScalarKeyframe(
+      id: (json['id'] as String?) ?? 'kf_${rawTime.toStringAsFixed(3)}',
+      time: rawTime < 0.0 ? 0.0 : rawTime,
+      value: (json['value'] as num?)?.toDouble() ?? 0.0,
+      easing: json['easing'] is Map<String, dynamic>
+          ? CubicBezierEasing.fromJson(json['easing'] as Map<String, dynamic>)
+          : (json['easing'] is String
+              ? CubicBezierEasing.fromPreset(json['easing'] as String)
+              : CubicBezierEasing.smooth),
+    );
+  }
 }
 
 /// 3D spatial motion-path control node with Cubic Bézier spatial handles and
@@ -138,10 +140,10 @@ class MotionPathNode {
             (json['y'] as num?)?.toDouble() ?? 0.0,
             (json['z'] as num?)?.toDouble() ?? 0.0,
           );
+    final rawTime = (json['time'] as num?)?.toDouble() ?? 0.0;
     return MotionPathNode(
-      id: (json['id'] as String?) ??
-          'mp_${((json['time'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(3)}',
-      time: ((json['time'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 3600.0),
+      id: (json['id'] as String?) ?? 'mp_${rawTime.toStringAsFixed(3)}',
+      time: rawTime < 0.0 ? 0.0 : rawTime,
       position: pos,
       inHandle: json['inHandle'] is Map<String, dynamic>
           ? Vec3.fromJson(json['inHandle'] as Map<String, dynamic>)

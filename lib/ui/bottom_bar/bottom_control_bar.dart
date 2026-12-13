@@ -57,7 +57,7 @@ class BottomControlBar extends StatelessWidget {
                   border: Border.all(color: ParadoxColors.borderSubtle),
                 ),
                 child: Text(
-                  '${_formatTimecode(sec)} / ${_formatTimecode(controller.project.duration)}',
+                  '${_formatTimecode(sec)} / ${_formatTimecode(controller.effectiveDuration)}',
                   textDirection: TextDirection.ltr,
                   style: const TextStyle(
                     fontSize: 11.5,

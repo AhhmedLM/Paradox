@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../services/video_exporter_service.dart';
 import '../../state/studio_controller.dart';
 import '../../ui/bottom_bar/bottom_control_bar.dart';
 import '../../ui/common/split_handle.dart';
@@ -114,95 +115,323 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
   }
 
   Future<void> _showExportDialog() async {
-    double scale = 0.5;
-    int fps = _studio.project.fps;
+    var mode = 0; // 0 = MP4 Video, 1 = PNG Sequence, 2 = Single Frame PNG
+    var resolution = VideoResolutionPreset.p720;
+    var quality = VideoQualityPreset.high;
+    var fps = _studio.project.fps.clamp(24, 60);
+    if (fps != 24 && fps != 30 && fps != 60) fps = 30;
+    var includeAudio = true;
+    var saveToGallery = true;
+    var useCustomRange = false;
+    final autoEnd = _studio.effectiveDuration;
+    final startCtrl = TextEditingController(text: '0.0');
+    final endCtrl = TextEditingController(text: autoEnd.toStringAsFixed(1));
+
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text(
-            'تصدير المشهد 2.5D',
-            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-          ),
-          content: SizedBox(
-            width: 370,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+        builder: (ctx, setDialogState) {
+          final parsedStart =
+              (double.tryParse(startCtrl.text.trim()) ?? 0.0).clamp(0.0, 99999.0);
+          final parsedEnd = double.tryParse(endCtrl.text.trim()) ?? autoEnd;
+          final effectiveSpan = useCustomRange
+              ? (parsedEnd - parsedStart).clamp(0.2, 99999.0)
+              : autoEnd;
+          final estFrames = (effectiveSpan * fps).ceil();
+
+          return AlertDialog(
+            title: const Row(
               children: [
-                const Text(
-                  'تصدير الإطار الحالي كصورة PNG أو تصدير حزمة إطارات PNG كاملة مع الصوت وملف .paradox.',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: ParadoxColors.textSecondary,
-                  ),
+                Icon(Icons.movie_outlined, size: 19),
+                SizedBox(width: 8),
+                Text(
+                  'تصدير الفيديو وإعدادات الإخراج',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                 ),
-                const SizedBox(height: 12),
-                Row(
+              ],
+            ),
+            content: SizedBox(
+              width: 440,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text('الدقة:', style: TextStyle(fontSize: 12)),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: SegmentedButton<double>(
-                        segments: const [
-                          ButtonSegment(value: 0.5, label: Text('50% سريع')),
-                          ButtonSegment(value: 1.0, label: Text('100% كاملة')),
-                        ],
-                        selected: {scale},
-                        onSelectionChanged: (s) =>
-                            setDialogState(() => scale = s.first),
-                      ),
+                    // Output format tabs
+                    SegmentedButton<int>(
+                      segments: const [
+                        ButtonSegment(value: 0, label: Text('فيديو MP4')),
+                        ButtonSegment(value: 1, label: Text('إطارات PNG')),
+                        ButtonSegment(value: 2, label: Text('إطار واحد')),
+                      ],
+                      selected: {mode},
+                      onSelectionChanged: (s) =>
+                          setDialogState(() => mode = s.first),
                     ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    const Text('الإطارات/ث:', style: TextStyle(fontSize: 12)),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: SegmentedButton<int>(
+                    const SizedBox(height: 12),
+
+                    if (mode == 0) ...[
+                      // Resolution
+                      const Text(
+                        'الدقة',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: ParadoxColors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final res in VideoResolutionPreset.values)
+                            ChoiceChip(
+                              label: Text(
+                                res.labelAr,
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                              selected: resolution == res,
+                              onSelected: (_) =>
+                                  setDialogState(() => resolution = res),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+
+                      // Frame Rate
+                      Row(
+                        children: [
+                          const Text(
+                            'الإطارات/ث:',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: ParadoxColors.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: SegmentedButton<int>(
+                              segments: const [
+                                ButtonSegment(value: 24, label: Text('24')),
+                                ButtonSegment(value: 30, label: Text('30')),
+                                ButtonSegment(value: 60, label: Text('60')),
+                              ],
+                              selected: {fps},
+                              onSelectionChanged: (s) =>
+                                  setDialogState(() => fps = s.first),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+
+                      // Quality / Bitrate
+                      const Text(
+                        'الجودة ومعدل البت',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: ParadoxColors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final q in VideoQualityPreset.values)
+                            ChoiceChip(
+                              label: Text(
+                                '${q.labelAr} (${q.bitrateBps ~/ 1000000}M)',
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                              selected: quality == q,
+                              onSelected: (_) =>
+                                  setDialogState(() => quality = q),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+
+                      // Auto-end vs Custom range
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              useCustomRange
+                                  ? 'نطاق زمني مخصص'
+                                  : 'المدة تلقائية حتى آخر لقطة (${autoEnd.toStringAsFixed(1)}ث)',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: ParadoxColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                          Switch(
+                            value: useCustomRange,
+                            onChanged: (v) =>
+                                setDialogState(() => useCustomRange = v),
+                          ),
+                        ],
+                      ),
+                      if (useCustomRange)
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: startCtrl,
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                  decimal: true,
+                                ),
+                                textDirection: TextDirection.ltr,
+                                decoration: const InputDecoration(
+                                  labelText: 'من (ثانية)',
+                                ),
+                                onChanged: (_) => setDialogState(() {}),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: TextField(
+                                controller: endCtrl,
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                  decimal: true,
+                                ),
+                                textDirection: TextDirection.ltr,
+                                decoration: const InputDecoration(
+                                  labelText: 'إلى (ثانية)',
+                                ),
+                                onChanged: (_) => setDialogState(() {}),
+                              ),
+                            ),
+                          ],
+                        ),
+
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'تضمين مسارات الصوت (AAC)',
+                              style: TextStyle(fontSize: 11.5),
+                            ),
+                          ),
+                          Switch(
+                            value: includeAudio,
+                            onChanged: (v) =>
+                                setDialogState(() => includeAudio = v),
+                          ),
+                        ],
+                      ),
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'حفظ تلقائي في المعرض (Movies/Paradox)',
+                              style: TextStyle(fontSize: 11.5),
+                            ),
+                          ),
+                          Switch(
+                            value: saveToGallery,
+                            onChanged: (v) =>
+                                setDialogState(() => saveToGallery = v),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'الإطارات المتوقعة: $estFrames إطار • ${effectiveSpan.toStringAsFixed(1)} ثانية',
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          color: ParadoxColors.textMuted,
+                        ),
+                      ),
+                    ] else if (mode == 1) ...[
+                      Text(
+                        'تصدير كامل المشهد (${autoEnd.toStringAsFixed(1)}ث) كسلسلة إطارات PNG مع ملفات الصوت وملف .paradox ومخطط FFmpeg.',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: ParadoxColors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      SegmentedButton<int>(
                         segments: const [
-                          ButtonSegment(value: 24, label: Text('24')),
-                          ButtonSegment(value: 30, label: Text('30')),
-                          ButtonSegment(value: 60, label: Text('60')),
+                          ButtonSegment(value: 24, label: Text('24 fps')),
+                          ButtonSegment(value: 30, label: Text('30 fps')),
+                          ButtonSegment(value: 60, label: Text('60 fps')),
                         ],
                         selected: {fps},
                         onSelectionChanged: (s) =>
                             setDialogState(() => fps = s.first),
                       ),
-                    ),
+                    ] else ...[
+                      Text(
+                        'حفظ الإطار الحالي عند ${_studio.currentTime.toStringAsFixed(2)}ث كصورة PNG عالية الدقة (${_studio.project.stageWidth}×${_studio.project.stageHeight}).',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: ParadoxColors.textSecondary,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
-              ],
+              ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('إغلاق'),
-            ),
-            OutlinedButton(
-              onPressed: () async {
-                Navigator.of(ctx).pop();
-                await _studio.exportCurrentFramePng();
-              },
-              child: const Text('إطار PNG واحد'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                Navigator.of(ctx).pop();
-                await _studio.exportAnimationBundle(
-                  fps: fps,
-                  resolutionScale: scale,
-                );
-              },
-              child: const Text('تصدير حزمة PNG'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('إلغاء'),
+              ),
+              FilledButton.icon(
+                onPressed: () async {
+                  final customStart = useCustomRange
+                      ? (double.tryParse(startCtrl.text.trim()) ?? 0.0)
+                      : null;
+                  final customEnd = useCustomRange
+                      ? (double.tryParse(endCtrl.text.trim()) ?? autoEnd)
+                      : null;
+                  Navigator.of(ctx).pop();
+                  if (mode == 0) {
+                    await _studio.exportMp4Video(
+                      VideoExportSettings(
+                        resolution: resolution,
+                        fps: fps,
+                        quality: quality,
+                        includeAudio: includeAudio,
+                        saveToGallery: saveToGallery,
+                        startSeconds: customStart,
+                        endSeconds: customEnd,
+                      ),
+                    );
+                  } else if (mode == 1) {
+                    await _studio.exportAnimationBundle(
+                      fps: fps,
+                      resolutionScale: 0.75,
+                    );
+                  } else {
+                    await _studio.exportCurrentFramePng();
+                  }
+                },
+                icon: Icon(
+                  mode == 0
+                      ? Icons.video_file_outlined
+                      : Icons.ios_share_rounded,
+                  size: 15,
+                ),
+                label: Text(
+                  mode == 0
+                      ? 'بدء تصدير MP4'
+                      : (mode == 1 ? 'تصدير حزمة PNG' : 'حفظ الإطار PNG'),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
+    startCtrl.dispose();
+    endCtrl.dispose();
   }
 
   @override

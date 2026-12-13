@@ -125,18 +125,18 @@ class SceneRenderer {
 
       // Kick off async decoding for real disk/base64 image assets
       imageCache.ensureLoaded(asset);
-    }
 
-    // Minimal monochrome placeholder while loading
-    final fill = Paint()
-      ..color = accentColor.withValues(alpha: 0.14 * clampedOpacity);
-    final border = Paint()
-      ..color = const Color(0xFF525252).withValues(alpha: clampedOpacity)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5;
-    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(10));
-    canvas.drawRRect(rrect, fill);
-    canvas.drawRRect(rrect, border);
+      // Subtle placeholder only while an imported disk image is decoding
+      final fill = Paint()
+        ..color = accentColor.withValues(alpha: 0.14 * clampedOpacity);
+      final border = Paint()
+        ..color = const Color(0xFF525252).withValues(alpha: clampedOpacity)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5;
+      final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(10));
+      canvas.drawRRect(rrect, fill);
+      canvas.drawRRect(rrect, border);
+    }
   }
 
   static void _drawSubtle25DGrid(

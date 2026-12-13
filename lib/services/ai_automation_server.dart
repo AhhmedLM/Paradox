@@ -4,6 +4,7 @@ import 'dart:io';
 
 import '../core/commands/command_engine.dart';
 import '../core/commands/command_schema.dart';
+import 'mcp_media_handler.dart';
 
 /// Embedded local HTTP + Model Context Protocol (MCP JSON-RPC 2.0) server
 /// allowing external AI agents to inspect and control Paradox in real time.
@@ -12,16 +13,19 @@ import '../core/commands/command_schema.dart';
 /// - `GET  /health`           Server & stateVersion status
 /// - `GET  /api/v1/project`   Full project JSON (`?evaluateAt=1.5` optional)
 /// - `GET  /api/v1/schema`    Machine-readable command & MCP schema
+/// - `GET  /api/v1/assets/:id` Raw binary image/audio stream for local agents
 /// - `POST /api/v1/commands`  Execute single command or `{ "commands": [...] }`
-/// - `POST /mcp`              Standard MCP JSON-RPC 2.0 endpoint
+/// - `POST /mcp`              Standard MCP Streamable HTTP JSON-RPC 2.0 endpoint
 /// - `GET  /api/v1/events`    SSE live event stream on scene updates
 class AiAutomationServer {
   AiAutomationServer({
     required this.commandEngine,
+    this.mediaHandler,
     this.onStatusChanged,
   });
 
   final CommandEngine commandEngine;
+  final McpMediaHandler? mediaHandler;
   final void Function()? onStatusChanged;
 
   HttpServer? _server;
@@ -125,6 +129,7 @@ class AiAutomationServer {
           'endpoints': {
             'project': '/api/v1/project',
             'schema': '/api/v1/schema',
+            'assets': '/api/v1/assets/:id',
             'commands': '/api/v1/commands',
             'mcp': '/mcp',
             'events': '/api/v1/events',
@@ -150,6 +155,8 @@ class AiAutomationServer {
           recordUndo: false,
         );
         await _sendJson(req.response, res.toJson());
+      } else if (req.method == 'GET' && path.startsWith('/api/v1/assets/')) {
+        await _handleAssetDownload(req, path.substring('/api/v1/assets/'.length));
       } else if (req.method == 'POST' && path == '/api/v1/commands') {
         final body = await _readJsonBody(req);
         if (body == null) {
@@ -172,8 +179,19 @@ class AiAutomationServer {
           result.toJson(),
           statusCode: result.ok ? HttpStatus.ok : HttpStatus.unprocessableEntity,
         );
-      } else if (req.method == 'POST' && path == '/mcp') {
-        await _handleMcpJsonRpc(req);
+      } else if (path == '/mcp') {
+        if (req.method == 'DELETE') {
+          req.response.statusCode = HttpStatus.noContent;
+          await req.response.close();
+        } else if (req.method == 'POST') {
+          await _handleMcpHttp(req);
+        } else {
+          await _sendJson(
+            req.response,
+            {'ok': false, 'error': 'Method not allowed on /mcp'},
+            statusCode: HttpStatus.methodNotAllowed,
+          );
+        }
       } else if (req.method == 'GET' && path == '/api/v1/events') {
         req.response.headers
           ..contentType = ContentType('text', 'event-stream', charset: 'utf-8')
@@ -208,7 +226,39 @@ class AiAutomationServer {
     }
   }
 
-  Future<void> _handleMcpJsonRpc(HttpRequest req) async {
+  Future<void> _handleAssetDownload(HttpRequest req, String encodedId) async {
+    final assetId = Uri.decodeComponent(encodedId);
+    final asset = commandEngine.project.findAsset(assetId);
+    final handler = mediaHandler;
+    if (asset == null || handler == null) {
+      await _sendJson(
+        req.response,
+        {'ok': false, 'error': 'Asset not found: $assetId'},
+        statusCode: HttpStatus.notFound,
+      );
+      return;
+    }
+
+    final resolved = await handler.resolveAssetBinary(asset);
+    if (resolved == null) {
+      await _sendJson(
+        req.response,
+        {'ok': false, 'error': 'Asset binary unavailable: $assetId'},
+        statusCode: HttpStatus.notFound,
+      );
+      return;
+    }
+
+    req.response.statusCode = HttpStatus.ok;
+    req.response.headers
+      ..contentType = ContentType.parse(resolved.mimeType)
+      ..contentLength = resolved.bytes.length
+      ..set('Content-Disposition', 'inline; filename="${resolved.filename}"');
+    req.response.add(resolved.bytes);
+    await req.response.close();
+  }
+
+  Future<void> _handleMcpHttp(HttpRequest req) async {
     final body = await _readJsonBody(req);
     if (body == null || body['jsonrpc'] != '2.0') {
       await _sendJson(
@@ -223,6 +273,41 @@ class AiAutomationServer {
       return;
     }
 
+    final incomingSession = req.headers.value('mcp-session-id');
+    final sessionId =
+        (incomingSession != null && incomingSession.trim().isNotEmpty)
+            ? incomingSession.trim()
+            : 'paradox_local_session';
+    req.response.headers.set('Mcp-Session-Id', sessionId);
+
+    final responseMap = await processMcpJsonRpc(body, countRequest: false);
+    if (responseMap == null) {
+      req.response.statusCode = HttpStatus.accepted;
+      await req.response.close();
+      return;
+    }
+    await _sendJson(req.response, responseMap);
+  }
+
+  /// Processes a single JSON-RPC 2.0 MCP message (shared by both the local
+  /// Streamable HTTP endpoint and the Cloud Run WebSocket bridge).
+  Future<Map<String, dynamic>?> processMcpJsonRpc(
+    Map<String, dynamic> body, {
+    CloudMediaUploader? cloudUploader,
+    bool countRequest = true,
+  }) async {
+    if (countRequest) {
+      _requestCount++;
+      onStatusChanged?.call();
+    }
+    if (body['jsonrpc'] != '2.0') {
+      return {
+        'jsonrpc': '2.0',
+        'id': body['id'],
+        'error': {'code': -32600, 'message': 'Invalid JSON-RPC 2.0 request'},
+      };
+    }
+
     final id = body['id'];
     final method = (body['method'] ?? '').toString();
     final params =
@@ -230,11 +315,15 @@ class AiAutomationServer {
 
     switch (method) {
       case 'initialize':
-        await _sendJson(req.response, {
+        final clientProto = params['protocolVersion']?.toString();
+        final negotiated = clientProto == '2025-06-18'
+            ? '2025-06-18'
+            : ParadoxCommandSchema.protocolVersion;
+        return {
           'jsonrpc': '2.0',
           'id': id,
           'result': {
-            'protocolVersion': ParadoxCommandSchema.protocolVersion,
+            'protocolVersion': negotiated,
             'capabilities': {
               'tools': {'listChanged': false},
               'resources': {'subscribe': false, 'listChanged': false},
@@ -244,36 +333,49 @@ class AiAutomationServer {
               'version': ParadoxCommandSchema.serverVersion,
             },
           },
-        });
-        return;
+        };
 
       case 'notifications/initialized':
-        req.response.statusCode = HttpStatus.accepted;
-        await req.response.close();
-        return;
+        return null;
 
       case 'ping':
-        await _sendJson(req.response, {'jsonrpc': '2.0', 'id': id, 'result': {}});
-        return;
+        return {'jsonrpc': '2.0', 'id': id, 'result': <String, dynamic>{}};
 
       case 'tools/list':
-        await _sendJson(req.response, {
+        return {
           'jsonrpc': '2.0',
           'id': id,
           'result': {'tools': ParadoxCommandSchema.mcpTools()},
-        });
-        return;
+        };
 
       case 'tools/call':
         final toolName = (params['name'] ?? '').toString();
         final args =
             (params['arguments'] as Map<String, dynamic>?) ?? const {};
+
+        final handler = mediaHandler;
+        if (handler != null && handler.handlesTool(toolName)) {
+          final mediaResult = await handler.executeTool(
+            toolName,
+            args,
+            cloudUploader: cloudUploader,
+          );
+          return {
+            'jsonrpc': '2.0',
+            'id': id,
+            'result': {
+              'isError': mediaResult.isError,
+              'content': mediaResult.content,
+            },
+          };
+        }
+
         final cmdResult = commandEngine.execute(
           toolName,
           args,
           source: 'mcp',
         );
-        await _sendJson(req.response, {
+        return {
           'jsonrpc': '2.0',
           'id': id,
           'result': {
@@ -286,11 +388,10 @@ class AiAutomationServer {
               },
             ],
           },
-        });
-        return;
+        };
 
       case 'resources/list':
-        await _sendJson(req.response, {
+        return {
           'jsonrpc': '2.0',
           'id': id,
           'result': {
@@ -307,13 +408,12 @@ class AiAutomationServer {
               },
             ],
           },
-        });
-        return;
+        };
 
       case 'resources/read':
         final uri = (params['uri'] ?? '').toString();
         if (uri == 'paradox://project/current') {
-          await _sendJson(req.response, {
+          return {
             'jsonrpc': '2.0',
             'id': id,
             'result': {
@@ -325,11 +425,10 @@ class AiAutomationServer {
                 },
               ],
             },
-          });
-          return;
+          };
         }
         if (uri == 'paradox://project/schema') {
-          await _sendJson(req.response, {
+          return {
             'jsonrpc': '2.0',
             'id': id,
             'result': {
@@ -341,22 +440,20 @@ class AiAutomationServer {
                 },
               ],
             },
-          });
-          return;
+          };
         }
-        await _sendJson(req.response, {
+        return {
           'jsonrpc': '2.0',
           'id': id,
           'error': {'code': -32602, 'message': 'Unknown resource URI: $uri'},
-        });
-        return;
+        };
 
       default:
-        await _sendJson(req.response, {
+        return {
           'jsonrpc': '2.0',
           'id': id,
           'error': {'code': -32601, 'message': 'Method not found: $method'},
-        });
+        };
     }
   }
 
@@ -374,8 +471,12 @@ class AiAutomationServer {
   void _addCorsHeaders(HttpResponse res) {
     res.headers
       ..set('Access-Control-Allow-Origin', '*')
-      ..set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-      ..set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      ..set('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS')
+      ..set(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, Mcp-Session-Id',
+      )
+      ..set('Access-Control-Expose-Headers', 'Mcp-Session-Id');
   }
 
   Future<void> _sendJson(

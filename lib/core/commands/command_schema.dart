@@ -4,7 +4,7 @@ class ParadoxCommandSchema {
 
   static const String protocolVersion = '2025-03-26';
   static const String serverName = 'paradox-25d-studio';
-  static const String serverVersion = '1.0.0';
+  static const String serverVersion = '1.3.0';
 
   /// Returns MCP-compatible tool descriptors for every Paradox command.
   static List<Map<String, dynamic>> mcpTools() => [
@@ -49,7 +49,89 @@ class ParadoxCommandSchema {
               'description': 'Image presets: nebula_sky, glowing_moon, distant_mountains, geometric_arch, luminous_glider, energy_halo, foreground_silhouette, floating_crystal, neon_rings, cloud_veil. Audio presets: ambient_pad_wav, cinematic_pulse_wav.',
             },
             'filePath': {'type': 'string'},
+            'remoteUrl': {'type': 'string'},
+            'mimeType': {'type': 'string'},
+            'sizeBytes': {'type': 'integer'},
+            'embeddedBase64': {'type': 'string'},
             'durationSeconds': {'type': 'number'},
+          },
+        ),
+        _tool(
+          name: 'render_preview_frame',
+          description:
+              'Render the current 2.5D Paradox stage at a given timestamp as an image (MCP ImageContent + optional Cloud Run signed URL) so you can visually inspect parallax, depth, and layout.',
+          properties: {
+            'time': {
+              'type': 'number',
+              'description': 'Timestamp in seconds (defaults to current playhead).',
+            },
+            'scale': {
+              'type': 'number',
+              'description': 'Render scale 0.15..1.0 (default 0.5).',
+            },
+            'uploadToCloud': {
+              'type': 'boolean',
+              'description': 'Also upload PNG to Cloud Run media storage and return a signed HTTPS URL.',
+            },
+          },
+        ),
+        _tool(
+          name: 'get_asset_preview',
+          description:
+              'Inspect a specific image asset visually (resized PNG ImageContent) or an audio asset (beat markers, waveform peaks, and optional signed URL) without bloating JSON.',
+          required: ['assetId'],
+          properties: {
+            'assetId': {'type': 'string'},
+            'maxSize': {
+              'type': 'integer',
+              'description': 'Maximum preview dimension in pixels for images (default 512).',
+            },
+          },
+        ),
+        _tool(
+          name: 'get_asset_media_url',
+          description:
+              'Upload the full-resolution image or audio binary of an asset to Cloud Run temporary storage and return a signed HTTPS URL (plus optional inline MCP audio for clips <= 1.5 MB).',
+          required: ['assetId'],
+          properties: {
+            'assetId': {'type': 'string'},
+            'includeInlineAudio': {
+              'type': 'boolean',
+              'description': 'For audio assets <= 1.5 MB, also include standard MCP AudioContent.',
+            },
+          },
+        ),
+        _tool(
+          name: 'import_asset_from_url',
+          description:
+              'Download an image or audio file from an HTTPS/HTTP URL directly onto the tablet without embedding Base64 in JSON, save to ParadoxMedia, extract audio waveform, and optionally add to the scene.',
+          required: ['url', 'name'],
+          properties: {
+            'url': {'type': 'string'},
+            'name': {'type': 'string'},
+            'type': {'type': 'string', 'enum': ['image', 'audio']},
+            'id': {'type': 'string'},
+            'addToScene': {
+              'type': 'boolean',
+              'description': 'When true, automatically adds an ImageLayer or AudioClip to the scene.',
+            },
+            'x': {'type': 'number'},
+            'y': {'type': 'number'},
+            'z': {'type': 'number'},
+            'startTime': {'type': 'number'},
+          },
+        ),
+        _tool(
+          name: 'analyze_audio_beats',
+          description:
+              'Extract timestamped beat and accent peaks from an audio asset waveform for zero-bandwidth keyframe synchronization.',
+          required: ['assetId'],
+          properties: {
+            'assetId': {'type': 'string'},
+            'sensitivity': {
+              'type': 'number',
+              'description': 'Beat detection sensitivity 0.1..0.95 (default 0.65).',
+            },
           },
         ),
         _tool(

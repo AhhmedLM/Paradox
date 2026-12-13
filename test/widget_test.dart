@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
@@ -230,5 +231,79 @@ void main() {
     expect(bytes, isNotNull);
     expect(bytes!.length, greaterThan(200));
     expect(bytes.sublist(0, 4), [0x89, 0x50, 0x4E, 0x47]);
+  });
+
+  testWidgets('McpMediaHandler render_preview_frame produces MCP ImageContent with valid PNG', (tester) async {
+    final tempDir = Directory.systemTemp.createTempSync('paradox_preview_test_');
+    addTearDown(() {
+      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+    });
+
+    final storage = ProjectStorageService(overrideBaseDirectory: tempDir);
+    final controller = StudioController(
+      storageService: storage,
+      autoStartAiServer: false,
+      enableAudioPlayback: false,
+      autoSaveEnabled: false,
+    );
+    addTearDown(controller.dispose);
+
+    final res = await tester.runAsync(
+      () => controller.mcpMediaHandler.executeTool('render_preview_frame', {
+        'time': 1.2,
+        'scale': 0.25,
+      }),
+    );
+
+    expect(res, isNotNull);
+    expect(res!.isError, isFalse);
+    expect(res.content.length, 2);
+    expect(res.content[1]['type'], 'image');
+    expect(res.content[1]['mimeType'], 'image/png');
+    final decoded = base64Decode(res.content[1]['data'] as String);
+    expect(decoded.sublist(0, 4), [0x89, 0x50, 0x4E, 0x47]);
+  });
+
+  testWidgets('Cloud Run setup guide dialog opens from AI Console and closes cleanly', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final tempDir = Directory.systemTemp.createTempSync('paradox_guide_test_');
+    addTearDown(() {
+      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+    });
+
+    final controller = StudioController(
+      storageService: ProjectStorageService(overrideBaseDirectory: tempDir),
+      autoStartAiServer: false,
+      enableAudioPlayback: false,
+      autoSaveEnabled: false,
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      ParadoxApp(controller: controller, startInEditor: true),
+    );
+    await tester.pump(const Duration(milliseconds: 250));
+
+    controller.setCustomTab(CustomPanelTab.ai);
+    await tester.pumpAndSettle();
+
+    final guideBtn = find.byKey(const Key('cloud_setup_guide_button'));
+    expect(guideBtn, findsOneWidget);
+    await tester.tap(guideBtn);
+    await tester.pumpAndSettle();
+
+    expect(find.text('دليل النشر والربط مع Gemini Task Mode'), findsOneWidget);
+    expect(find.text('نسخ أمر النشر'), findsOneWidget);
+    expect(find.text('نسخ مثال أمر لـ Gemini'), findsOneWidget);
+
+    await tester.tap(find.text('إغلاق'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('دليل النشر والربط مع Gemini Task Mode'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }

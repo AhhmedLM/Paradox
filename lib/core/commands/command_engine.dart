@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../engine/scene_evaluator.dart';
+import '../engine/wav_waveform_extractor.dart';
 import '../math/bezier_curve.dart';
 import '../math/transform_25d.dart';
 import '../models/audio_track.dart';
@@ -361,6 +362,9 @@ class CommandEngine {
           name: name,
           type: typeEnum,
           filePath: p['filePath'] as String?,
+          remoteUrl: p['remoteUrl'] as String?,
+          mimeType: p['mimeType'] as String?,
+          sizeBytes: (p['sizeBytes'] as num?)?.toInt(),
           proceduralPreset: p['proceduralPreset'] as String?,
           embeddedBase64: p['embeddedBase64'] as String?,
           width: (p['width'] as num?)?.toInt() ?? 512,
@@ -369,6 +373,10 @@ class CommandEngine {
               (typeEnum == MediaAssetType.audio ? 4.0 : 0.0),
           waveformPeaks: (p['waveformPeaks'] as List<dynamic>?)
                   ?.map((e) => (e as num).toDouble())
+                  .toList() ??
+              const [],
+          tags: (p['tags'] as List<dynamic>?)
+                  ?.map((e) => e.toString())
                   .toList() ??
               const [],
         );
@@ -1200,6 +1208,79 @@ class CommandEngine {
             target.copyWith(motionPath: nodes, orientToPath: true),
           ),
           'تم توليد مسار 2.5D سلس ($pattern) للطبقة «${target.name}».',
+        );
+
+      case 'analyze_audio_beats':
+        final assetId = p['assetId'] as String?;
+        final asset = assetId == null ? null : current.findAsset(assetId);
+        if (asset == null || asset.type != MediaAssetType.audio) {
+          return _ApplyOutcome.error(
+            'audio_not_found',
+            'ملف الصوت غير موجود في المشروع.',
+          );
+        }
+        final sensitivity =
+            ((p['sensitivity'] as num?)?.toDouble() ?? 0.65).clamp(0.1, 0.95);
+        final duration = asset.durationSeconds > 0.1 ? asset.durationSeconds : 4.0;
+        final peaks = asset.waveformPeaks.isNotEmpty
+            ? asset.waveformPeaks
+            : WavWaveformExtractor.generateFallbackWaveform(
+                null,
+                bucketCount: 64,
+                seed: asset.id,
+              );
+        var minPeak = 1.0;
+        var maxPeak = 0.0;
+        for (final v in peaks) {
+          if (v < minPeak) minPeak = v;
+          if (v > maxPeak) maxPeak = v;
+        }
+        final range = math.max(0.05, maxPeak - minPeak);
+        final threshold = minPeak + range * (1.0 - sensitivity * 0.7);
+        final beats = <Map<String, dynamic>>[];
+        var lastBeatTime = -1.0;
+        const minSpacing = 0.18;
+
+        for (var i = 0; i < peaks.length; i++) {
+          final v = peaks[i];
+          if (v < threshold) continue;
+          final prev = i > 0 ? peaks[i - 1] : 0.0;
+          final nextVal = i + 1 < peaks.length ? peaks[i + 1] : 0.0;
+          final isLocalPeak = v >= prev && v >= nextVal && (v > prev || v > nextVal || i == 0);
+          if (!isLocalPeak) continue;
+          final t = ((i / math.max(1, peaks.length)) * duration);
+          if (lastBeatTime >= 0 && (t - lastBeatTime) < minSpacing) continue;
+          lastBeatTime = t;
+          beats.add({
+            'time': (t * 1000).round() / 1000.0,
+            'strength': (v * 1000).round() / 1000.0,
+          });
+        }
+
+        double? estimatedBpm;
+        if (beats.length >= 2) {
+          var totalInterval = 0.0;
+          for (var i = 1; i < beats.length; i++) {
+            totalInterval +=
+                (beats[i]['time'] as double) - (beats[i - 1]['time'] as double);
+          }
+          final avgInterval = totalInterval / (beats.length - 1);
+          if (avgInterval > 0.05) {
+            estimatedBpm = ((60.0 / avgInterval).clamp(40.0, 220.0) * 10).round() / 10.0;
+          }
+        }
+
+        return _ApplyOutcome.readOnly(
+          'تم تحليل إيقاع «${asset.name}» (${beats.length} ضربة).',
+          data: {
+            'assetId': asset.id,
+            'name': asset.name,
+            'durationSeconds': duration,
+            'estimatedBpm': estimatedBpm,
+            'beatCount': beats.length,
+            'beats': beats,
+            'waveformPeaks': peaks,
+          },
         );
 
       case 'set_playhead':

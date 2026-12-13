@@ -27,6 +27,8 @@ class BottomControlBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final stylus = controller.stylus;
     final aiRunning = controller.aiServer.isRunning;
+    final cloudConnected = controller.cloudBridge.isConnected;
+    final anyAiActive = aiRunning || cloudConnected;
 
     return Container(
       height: 50,
@@ -205,7 +207,7 @@ class BottomControlBar extends StatelessWidget {
                     width: 6,
                     height: 6,
                     decoration: BoxDecoration(
-                      color: aiRunning
+                      color: anyAiActive
                           ? ParadoxColors.accentEmerald
                           : ParadoxColors.textMuted,
                       shape: BoxShape.circle,
@@ -213,7 +215,9 @@ class BottomControlBar extends StatelessWidget {
                   ),
                   const SizedBox(width: 5),
                   Text(
-                    aiRunning ? 'AI :${controller.aiServer.port}' : 'AI',
+                    cloudConnected
+                        ? 'AI Cloud'
+                        : (aiRunning ? 'AI :${controller.aiServer.port}' : 'AI'),
                     textDirection: TextDirection.ltr,
                     style: const TextStyle(
                       fontSize: 10.5,

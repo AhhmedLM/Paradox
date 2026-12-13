@@ -28,6 +28,11 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -36,6 +41,10 @@ jobs:
 
       - name: Install dependencies
         run: flutter pub get
+
+      - name: Run Cloud Run MCP relay tests
+        working-directory: cloud_mcp_relay
+        run: npm test
 
       - name: Run tests
         run: flutter test

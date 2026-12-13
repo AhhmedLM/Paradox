@@ -21,6 +21,9 @@ class MediaAsset {
     required this.name,
     required this.type,
     this.filePath,
+    this.remoteUrl,
+    this.mimeType,
+    this.sizeBytes,
     this.proceduralPreset,
     this.embeddedBase64,
     this.width = 512,
@@ -34,8 +37,17 @@ class MediaAsset {
   final String name;
   final MediaAssetType type;
 
-  /// Absolute file path on Android storage when imported by user.
+  /// Absolute file path on Android storage when imported by user or AI.
   final String? filePath;
+
+  /// Optional HTTPS URL (e.g. Cloud Run signed URL) when shared with remote AI.
+  final String? remoteUrl;
+
+  /// Optional MIME type (e.g. `image/png`, `audio/wav`, `audio/mpeg`).
+  final String? mimeType;
+
+  /// Optional binary file size in bytes.
+  final int? sizeBytes;
 
   /// Optional built-in procedural generator identifier (e.g. `sky_dusk`,
   /// `mountains_far`, `hero_orb`, `synth_pad`) so projects load instantaneously
@@ -68,6 +80,9 @@ class MediaAsset {
     String? name,
     MediaAssetType? type,
     String? filePath,
+    String? remoteUrl,
+    String? mimeType,
+    int? sizeBytes,
     String? proceduralPreset,
     String? embeddedBase64,
     int? width,
@@ -81,6 +96,9 @@ class MediaAsset {
       name: name ?? this.name,
       type: type ?? this.type,
       filePath: filePath ?? this.filePath,
+      remoteUrl: remoteUrl ?? this.remoteUrl,
+      mimeType: mimeType ?? this.mimeType,
+      sizeBytes: sizeBytes ?? this.sizeBytes,
       proceduralPreset: proceduralPreset ?? this.proceduralPreset,
       embeddedBase64: embeddedBase64 ?? this.embeddedBase64,
       width: width ?? this.width,
@@ -96,6 +114,9 @@ class MediaAsset {
         'name': name,
         'type': type.key,
         if (filePath != null) 'filePath': filePath,
+        if (remoteUrl != null) 'remoteUrl': remoteUrl,
+        if (mimeType != null) 'mimeType': mimeType,
+        if (sizeBytes != null) 'sizeBytes': sizeBytes,
         if (proceduralPreset != null) 'proceduralPreset': proceduralPreset,
         if (includeEmbeddedBytes && embeddedBase64 != null)
           'embeddedBase64': embeddedBase64,
@@ -114,6 +135,9 @@ class MediaAsset {
         name: (json['name'] as String?) ?? 'عنصر وسائط',
         type: MediaAssetType.fromKey(json['type'] as String?),
         filePath: json['filePath'] as String?,
+        remoteUrl: json['remoteUrl'] as String?,
+        mimeType: json['mimeType'] as String?,
+        sizeBytes: (json['sizeBytes'] as num?)?.toInt(),
         proceduralPreset: json['proceduralPreset'] as String?,
         embeddedBase64: json['embeddedBase64'] as String?,
         width: (json['width'] as num?)?.toInt() ?? 512,

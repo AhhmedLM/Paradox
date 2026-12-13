@@ -16,7 +16,9 @@ import '../core/models/paradox_project.dart';
 import '../services/ai_automation_server.dart';
 import '../services/asset_image_cache.dart';
 import '../services/audio_sync_service.dart';
+import '../services/cloud_mcp_bridge_service.dart';
 import '../services/frame_exporter_service.dart';
+import '../services/mcp_media_handler.dart';
 import '../services/project_storage_service.dart';
 import '../services/video_exporter_service.dart';
 import 'stylus_controller.dart';
@@ -65,9 +67,26 @@ class StudioController extends ChangeNotifier {
       onLogAdded: (_) {},
     );
 
+    mcpMediaHandler = McpMediaHandler(
+      commandEngine: commandEngine,
+      storageService: this.storageService,
+      frameExporter: exporterService,
+      imageCache: imageCache,
+      currentTimeProvider: () => _currentTime,
+      localBaseUrlProvider: () => aiServer.baseUrl,
+    );
+
     aiServer = AiAutomationServer(
       commandEngine: commandEngine,
-      onStatusChanged: notifyListeners,
+      mediaHandler: mcpMediaHandler,
+      onStatusChanged: _safeNotifyListeners,
+    );
+
+    cloudBridge = CloudMcpBridgeService(
+      aiServer: aiServer,
+      storageService: this.storageService,
+      projectNameProvider: () => project.name,
+      onStatusChanged: _safeNotifyListeners,
     );
 
     stylus.addListener(_handleStylusChanged);
@@ -88,7 +107,9 @@ class StudioController extends ChangeNotifier {
   }
 
   late final CommandEngine commandEngine;
+  late final McpMediaHandler mcpMediaHandler;
   late final AiAutomationServer aiServer;
+  late final CloudMcpBridgeService cloudBridge;
   late final AudioSyncService audioSyncService;
   late final ProjectStorageService storageService;
   late final FrameExporterService exporterService;
@@ -136,6 +157,13 @@ class StudioController extends ChangeNotifier {
   bool _cancelExportRequested = false;
   bool _libraryLoaded = false;
   List<SavedProjectInfo> _savedProjects = const [];
+  bool _disposed = false;
+
+  void _safeNotifyListeners() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
 
   // Getters
   ParadoxProject get project => commandEngine.project;
@@ -203,6 +231,7 @@ class StudioController extends ChangeNotifier {
   }
 
   Future<void> _initializeLibrary() async {
+    await cloudBridge.loadSavedConfig();
     await refreshSavedProjects();
     // Seed a starter saved demo project on first launch so Home gallery is ready.
     if (_savedProjects.isEmpty) {
@@ -213,7 +242,7 @@ class StudioController extends ChangeNotifier {
       } catch (_) {}
     }
     _libraryLoaded = true;
-    notifyListeners();
+    _safeNotifyListeners();
   }
 
   // --- Selection & Panel Controls ---
@@ -756,6 +785,11 @@ class StudioController extends ChangeNotifier {
 
   Future<void> stopAiServer() => aiServer.stop();
 
+  Future<bool> connectCloudMcp(String serverUrl) =>
+      cloudBridge.connect(serverUrl);
+
+  Future<void> disconnectCloudMcp() => cloudBridge.disconnect();
+
   // --- Save, Home Library & Project Management ---
 
   Future<void> refreshSavedProjects() async {
@@ -1070,6 +1104,7 @@ class StudioController extends ChangeNotifier {
       'layerCount': next.layers.length,
       'audioTrackCount': next.audioTracks.length,
     });
+    cloudBridge.notifyProjectChanged(next.name);
   }
 
   void _handlePlayheadCommand({double? time, bool? playing}) {
@@ -1104,6 +1139,7 @@ class StudioController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _autoSaveTimer?.cancel();
     _playbackTicker?.stop();
     _playbackTicker?.dispose();
@@ -1113,6 +1149,7 @@ class StudioController extends ChangeNotifier {
     evaluatedSceneNotifier.dispose();
     isPlayingNotifier.dispose();
     canvasRepaintNotifier.dispose();
+    unawaited(cloudBridge.dispose());
     unawaited(aiServer.stop());
     unawaited(audioSyncService.dispose());
     imageCache.dispose();

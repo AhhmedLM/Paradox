@@ -38,6 +38,13 @@ curl -X POST http://127.0.0.1:7420/api/v1/commands \
   -d '{"type":"add_layer","params":{"name":"بلورة AI","proceduralPreset":"floating_crystal","x":120,"y":-40,"z":150}}'
 ```
 
+## الربط السحابي مع Gemini Task Mode (Google Cloud Run)
+لربط التطبيق على التابلت بـ **Gemini Task Mode** السحابي مع دعم تبادل **الصور والصوت** بدون تضخيم ملفات JSON:
+- يوجد خادم جسر جاهز بدون مكتبات خارجية في [cloud_mcp_relay/README.md](cloud_mcp_relay/README.md) يعمل مجاناً ضمن الحصة الدائمة لـ **Google Cloud Run** ورصيد **Google AI Pro** الشهري، ويوفر:
+  - بروتوكول **MCP Streamable HTTP** + **OAuth 2.1 + PKCE + Dynamic Client Registration**.
+  - نفق **WebSocket** صادر من التابلت عبر [`CloudMcpBridgeService`](lib/services/cloud_mcp_bridge_service.dart) برمز اقتران من 6 أرقام.
+  - أدوات وسائط متعددة في [`McpMediaHandler`](lib/services/mcp_media_handler.dart): `render_preview_frame`، `get_asset_preview`، `get_asset_media_url` (روابط HTTPS موقّعة)، `import_asset_from_url`، و`analyze_audio_beats`.
+
 ## التشغيل والاختبار
 ```bash
 flutter pub get

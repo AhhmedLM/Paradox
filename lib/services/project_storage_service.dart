@@ -131,6 +131,66 @@ class ProjectStorageService {
     return dir;
   }
 
+  Future<Directory> getMediaDirectory() async {
+    final base = overrideBaseDirectory ?? await getApplicationDocumentsDirectory();
+    final dir = Directory(p.join(base.path, 'ParadoxMedia'));
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  /// Persists imported image/audio binary bytes in `ParadoxMedia/` so JSON
+  /// project files stay lightweight without embedding huge Base64 blobs.
+  Future<String> saveMediaBytes({
+    required String assetId,
+    required List<int> bytes,
+    required String extension,
+  }) async {
+    final dir = await getMediaDirectory();
+    final slug = _sanitizeFileName(assetId);
+    final ext = extension.startsWith('.') ? extension : '.$extension';
+    final file = File(p.join(dir.path, '$slug$ext'));
+    await file.writeAsBytes(bytes, flush: true);
+    return file.path;
+  }
+
+  static String inferExtension({
+    String? mimeType,
+    String? url,
+    required MediaAssetType type,
+  }) {
+    final mime = (mimeType ?? '').toLowerCase().split(';').first.trim();
+    const byMime = {
+      'image/png': '.png',
+      'image/jpeg': '.jpg',
+      'image/jpg': '.jpg',
+      'image/webp': '.webp',
+      'image/gif': '.gif',
+      'audio/wav': '.wav',
+      'audio/x-wav': '.wav',
+      'audio/wave': '.wav',
+      'audio/mpeg': '.mp3',
+      'audio/mp3': '.mp3',
+      'audio/mp4': '.m4a',
+      'audio/aac': '.aac',
+      'audio/ogg': '.ogg',
+      'audio/flac': '.flac',
+    };
+    if (byMime.containsKey(mime)) return byMime[mime]!;
+
+    if (url != null && url.isNotEmpty) {
+      final parsed = Uri.tryParse(url);
+      final pathPart = parsed?.path ?? url;
+      final ext = p.extension(pathPart).toLowerCase();
+      if (ext.isNotEmpty && ext.length <= 6) {
+        return ext;
+      }
+    }
+
+    return type == MediaAssetType.audio ? '.wav' : '.png';
+  }
+
   Future<File> _getIndexFile() async {
     final dir = await getProjectsDirectory();
     return File(p.join(dir.path, '.paradox_index.json'));

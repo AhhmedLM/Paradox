@@ -1,0 +1,15 @@
+{
+  "name": "paradox-cloud-mcp-relay",
+  "version": "1.0.0",
+  "description": "Free-tier Google Cloud Run MCP Streamable HTTP + OAuth 2.1 + WebSocket relay for Paradox 2.5D Studio and Gemini Task Mode",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "license": "Apache-2.0"
+}

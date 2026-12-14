@@ -4,7 +4,7 @@ class ParadoxCommandSchema {
 
   static const String protocolVersion = '2025-03-26';
   static const String serverName = 'paradox-25d-studio';
-  static const String serverVersion = '1.4.0';
+  static const String serverVersion = '1.4.1';
 
   static const Map<String, dynamic> _shotIdProp = {
     'type': 'string',

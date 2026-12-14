@@ -88,8 +88,47 @@ jobs:
           }
           EOF
 
+      - name: Decode Android Release Keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "::error::Missing Android release signing secrets (ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD)."
+            exit 1
+          fi
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/paradox-release.jks
+          chmod 600 android/app/paradox-release.jks
+          cat <<EOF > android/key.properties
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyPassword=$ANDROID_KEY_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          storeFile=paradox-release.jks
+          EOF
+          chmod 600 android/key.properties
+
       - name: Build Android Release APK
         run: flutter build apk --release
+
+      - name: Verify APK Release Signature
+        run: |
+          APKSIGNER=$(find "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}" -name apksigner 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found in Android SDK."
+            exit 1
+          fi
+          CERT_INFO=$("$APKSIGNER" verify --print-certs build/app/outputs/flutter-apk/app-release.apk)
+          echo "$CERT_INFO"
+          if echo "$CERT_INFO" | grep -q "CN=Android Debug"; then
+            echo "::error::Release APK was accidentally signed with Android Debug key!"
+            exit 1
+          fi
+          if ! echo "$CERT_INFO" | grep -q "CN=Paradox Studio"; then
+            echo "::error::Release APK is missing expected Paradox Studio signing certificate!"
+            exit 1
+          fi
 
       - name: Upload APK to GitHub Release
         env:
@@ -106,3 +145,7 @@ jobs:
               --title "Paradox ${TAG}" \
               --generate-notes
           fi
+
+      - name: Clean up keystore files
+        if: always()
+        run: rm -f android/app/paradox-release.jks android/key.properties

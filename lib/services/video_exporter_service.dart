@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -296,7 +297,7 @@ class VideoExporterService {
         'height': dims.height,
         'fps': fps,
         'bitrate': settings.quality.bitrateBps,
-        'poolSize': workerCount.clamp(3, 8),
+        'poolSize': math.max(6, workerCount + 2).clamp(6, 10),
         'includeAudio': settings.includeAudio && nativeAudioClipSpecs.isNotEmpty,
         'rangeStart': startSec,
         'rangeEnd': endSec,
@@ -352,7 +353,21 @@ class VideoExporterService {
               'frameIndex': frameIdx,
             });
           } else if (ack.lengthInBytes < 1 || ack.getUint8(0) != 1) {
-            throw Exception('تعذر ترميز الإطار رقم ${frameIdx + 1}.');
+            var detail = '';
+            if (ack.lengthInBytes > 1) {
+              final errBytes = ack.buffer.asUint8List(
+                ack.offsetInBytes + 1,
+                ack.lengthInBytes - 1,
+              );
+              detail = utf8.decode(errBytes, allowMalformed: true).trim();
+            } else if (ack.lengthInBytes == 0) {
+              detail = 'استجابة فارغة من المشفّر';
+            }
+            throw Exception(
+              detail.isEmpty
+                  ? 'تعذر ترميز الإطار رقم ${frameIdx + 1}.'
+                  : 'تعذر ترميز الإطار رقم ${frameIdx + 1}: $detail',
+            );
           }
         } else {
           final bytes = rgbaData.buffer.asUint8List(

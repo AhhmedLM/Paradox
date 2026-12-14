@@ -594,4 +594,83 @@ void main() {
     expect(controller.isInsideShot, isFalse);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'VideoExporterService surfaces UTF-8 diagnostic message on binary frame ack failure',
+    (tester) async {
+      final tempDir = Directory.systemTemp.createTempSync('paradox_ack_err_');
+      addTearDown(() {
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
+
+      final storage = ProjectStorageService(overrideBaseDirectory: tempDir);
+      final controller = StudioController(
+        initialProject: ParadoxProject.createDemoProject(),
+        storageService: storage,
+        autoStartAiServer: false,
+        enableAudioPlayback: false,
+        autoSaveEnabled: false,
+      );
+      addTearDown(controller.dispose);
+
+      var cancelCalled = false;
+      const codec = StandardMethodCodec();
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMessageHandler('com.paradox.studio/video_encoder', (msg) {
+        final call = codec.decodeMethodCall(msg);
+        if (call.method == 'startVideoEncoding') {
+          return Future<ByteData?>.value(
+            codec.encodeSuccessEnvelope({
+              'ok': true,
+              'binaryStreamSupported': true,
+              'parallelAudioStarted': false,
+            }),
+          );
+        }
+        if (call.method == 'cancelVideoEncoding') {
+          cancelCalled = true;
+          return Future<ByteData?>.value(codec.encodeSuccessEnvelope(true));
+        }
+        return Future<ByteData?>.value(codec.encodeSuccessEnvelope(true));
+      });
+      messenger.setMockMessageHandler('com.paradox.studio/video_frame_stream', (msg) {
+        final errBytes = utf8.encode('Codec surface error');
+        final ack = ByteData(1 + errBytes.length);
+        ack.setUint8(0, 0);
+        for (var i = 0; i < errBytes.length; i++) {
+          ack.setUint8(1 + i, errBytes[i]);
+        }
+        return Future<ByteData?>.value(ack);
+      });
+      addTearDown(() {
+        messenger.setMockMessageHandler('com.paradox.studio/video_encoder', null);
+        messenger.setMockMessageHandler('com.paradox.studio/video_frame_stream', null);
+      });
+
+      Object? caught;
+      await tester.runAsync(() async {
+        try {
+          await controller.videoExporterService.exportMp4Video(
+            project: controller.project,
+            imageCache: controller.imageCache,
+            settings: const VideoExportSettings(
+              resolution: VideoResolutionPreset.p480,
+              fps: 24,
+              parallelWorkers: 1,
+              includeAudio: false,
+              startSeconds: 0.0,
+              endSeconds: 0.25,
+            ),
+          );
+        } catch (err) {
+          caught = err;
+        }
+      });
+
+      expect(caught, isA<Exception>());
+      expect(caught.toString(), contains('تعذر ترميز الإطار رقم 1'));
+      expect(caught.toString(), contains('Codec surface error'));
+      expect(cancelCalled, isTrue);
+    },
+  );
 }

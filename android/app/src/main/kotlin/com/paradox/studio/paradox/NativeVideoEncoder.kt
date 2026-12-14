@@ -61,19 +61,25 @@ class NativeVideoEncoder(private val context: Context) : MethodChannel.MethodCal
     private val codecCallbackLock = Any()
     private val feedLock = Object()
 
+    @Volatile
     private var encoder: MediaCodec? = null
+    @Volatile
     private var inputSurface: Surface? = null
+    @Volatile
     private var videoMuxer: MediaMuxer? = null
     private var videoTrackIndex = -1
     private var videoMuxerStarted = false
 
     private var codecCallbackThread: HandlerThread? = null
+    @Volatile
     private var prepPool: ExecutorService? = null
     private var surfaceFeederExecutor: ExecutorService? = null
     private var feedLoopFuture: Future<*>? = null
     private var audioFuture: Future<AudioMixResult>? = null
 
+    @Volatile
     private var rawBufferPool: ArrayBlockingQueue<ByteBuffer>? = null
+    @Volatile
     private var bitmapPool: ArrayBlockingQueue<Bitmap>? = null
     private val readyBitmaps = HashMap<Long, Bitmap>()
 
@@ -93,8 +99,11 @@ class NativeVideoEncoder(private val context: Context) : MethodChannel.MethodCal
     private var outputPath: String = ""
     private var tempVideoPath: String = ""
     private var tempParallelAudioFile: File? = null
+    @Volatile
     private var width: Int = 1280
+    @Volatile
     private var height: Int = 720
+    @Volatile
     private var fps: Int = 30
     private var emittedFrames: Long = 0
     private var requestedAudioClipsCount: Int = 0
@@ -125,7 +134,7 @@ class NativeVideoEncoder(private val context: Context) : MethodChannel.MethodCal
                 val h = ((call.argument<Int>("height") ?: 720) / 2) * 2
                 val f = (call.argument<Int>("fps") ?: 30).coerceIn(12, 60)
                 val bitrate = (call.argument<Int>("bitrate") ?: 8_000_000).coerceIn(1_000_000, 40_000_000)
-                val poolSize = (call.argument<Int>("poolSize") ?: 6).coerceIn(3, 8)
+                val poolSize = (call.argument<Int>("poolSize") ?: 6).coerceIn(6, 10)
                 val includeAudio = call.argument<Boolean>("includeAudio") ?: false
                 val rangeStart = (call.argument<Number>("rangeStart")?.toDouble()) ?: 0.0
                 val rangeEnd = (call.argument<Number>("rangeEnd")?.toDouble()) ?: 0.0
@@ -237,30 +246,57 @@ class NativeVideoEncoder(private val context: Context) : MethodChannel.MethodCal
         }
     }
 
+    private fun sendBinaryReply(
+        reply: BinaryMessenger.BinaryReply,
+        ok: Boolean,
+        errorMessage: String? = null,
+    ) {
+        val trimmed = if (!ok && !errorMessage.isNullOrBlank()) {
+            errorMessage.trim().take(240)
+        } else {
+            ""
+        }
+        val errBytes = if (trimmed.isNotEmpty()) {
+            trimmed.toByteArray(Charsets.UTF_8)
+        } else {
+            ByteArray(0)
+        }
+        val buf = ByteBuffer.allocateDirect(1 + errBytes.size)
+        buf.put(if (ok) 1.toByte() else 0.toByte())
+        if (errBytes.isNotEmpty()) {
+            buf.put(errBytes)
+        }
+        // IMPORTANT: Flutter's DartMessenger.Reply uses ByteBuffer.position() as the reply
+        // length (not limit). Never call flip() before reply.reply(buf)!
+        mainHandler.post { reply.reply(buf) }
+    }
+
     /**
      * Zero-copy binary frame ingestion handler invoked by Flutter's `BinaryMessenger`
      * on the platform main thread. Copies the incoming direct/byte RGBA buffer and
      * immediately offloads pixel conversion and GPU Surface submission to worker threads.
      */
     fun onBinaryFrameMessage(message: ByteBuffer?, reply: BinaryMessenger.BinaryReply) {
-        val ackFail = {
-            val b = ByteBuffer.allocateDirect(1)
-            b.put(0.toByte())
-            b.flip()
-            mainHandler.post { reply.reply(b) }
-            Unit
+        if (message == null) {
+            sendBinaryReply(reply, false, "Empty frame buffer")
+            return
         }
-
-        if (message == null || cancelled.get() || encoder == null ||
-            asyncEncoderError != null || feederFatalError != null
-        ) {
-            ackFail()
+        if (cancelled.get() || encoder == null) {
+            sendBinaryReply(reply, false, "Encoder is not active")
+            return
+        }
+        asyncEncoderError?.let {
+            sendBinaryReply(reply, false, "Video encoder error: ${it.message ?: it.javaClass.simpleName}")
+            return
+        }
+        feederFatalError?.let {
+            sendBinaryReply(reply, false, "Frame feeder error: ${it.message ?: it.javaClass.simpleName}")
             return
         }
 
         val expectedBytes = width * height * 4
         if (message.remaining() < expectedBytes) {
-            ackFail()
+            sendBinaryReply(reply, false, "Frame buffer size mismatch (${message.remaining()} < $expectedBytes)")
             return
         }
 
@@ -273,11 +309,8 @@ class NativeVideoEncoder(private val context: Context) : MethodChannel.MethodCal
 
         val seq = nextSubmittedSeq.getAndIncrement()
         val session = currentSessionId.get()
-        submitPreparedFrame(session, seq, rawBuf) { ok, _ ->
-            val ack = ByteBuffer.allocateDirect(1)
-            ack.put(if (ok) 1.toByte() else 0.toByte())
-            ack.flip()
-            mainHandler.post { reply.reply(ack) }
+        submitPreparedFrame(session, seq, rawBuf) { ok, errMsg ->
+            sendBinaryReply(reply, ok, errMsg)
         }
     }
 
@@ -290,6 +323,11 @@ class NativeVideoEncoder(private val context: Context) : MethodChannel.MethodCal
         }
     }
 
+    private fun returnRawBuffer(rawBuf: ByteBuffer) {
+        rawBuf.clear()
+        rawBufferPool?.offer(rawBuf)
+    }
+
     private fun submitPreparedFrame(
         session: Long,
         seq: Long,
@@ -298,6 +336,7 @@ class NativeVideoEncoder(private val context: Context) : MethodChannel.MethodCal
     ) {
         val pool = prepPool
         if (pool == null || cancelled.get() || session != currentSessionId.get()) {
+            returnRawBuffer(rawBuf)
             onComplete(false, "Encoder pool stopped")
             return
         }
@@ -307,6 +346,7 @@ class NativeVideoEncoder(private val context: Context) : MethodChannel.MethodCal
                 if (cancelled.get() || session != currentSessionId.get() ||
                     asyncEncoderError != null || feederFatalError != null
                 ) {
+                    returnRawBuffer(rawBuf)
                     onComplete(false, asyncEncoderError?.message ?: feederFatalError?.message ?: "Cancelled")
                     return@execute
                 }
@@ -315,8 +355,7 @@ class NativeVideoEncoder(private val context: Context) : MethodChannel.MethodCal
                     ?: Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                 rawBuf.rewind()
                 bmp.copyPixelsFromBuffer(rawBuf)
-                rawBuf.clear()
-                rawBufferPool?.offer(rawBuf)
+                returnRawBuffer(rawBuf)
 
                 synchronized(feedLock) {
                     if (cancelled.get() || session != currentSessionId.get()) {
@@ -405,6 +444,11 @@ class NativeVideoEncoder(private val context: Context) : MethodChannel.MethodCal
         eosLatch = latch
 
         val muxer = MediaMuxer(tempVideoPath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        synchronized(codecCallbackLock) {
+            videoMuxer = muxer
+            videoTrackIndex = -1
+            videoMuxerStarted = false
+        }
 
         val useAsyncCallback = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
         if (useAsyncCallback) {
@@ -471,13 +515,9 @@ class NativeVideoEncoder(private val context: Context) : MethodChannel.MethodCal
 
         codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         val surface = codec.createInputSurface()
-        codec.start()
-
         encoder = codec
         inputSurface = surface
-        videoMuxer = muxer
-        videoTrackIndex = -1
-        videoMuxerStarted = false
+        codec.start()
 
         val workerThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
         prepPool = Executors.newFixedThreadPool(workerThreads)
@@ -507,6 +547,7 @@ class NativeVideoEncoder(private val context: Context) : MethodChannel.MethodCal
     }
 
     private fun runSurfaceFeederLoop(session: Long, useAsyncCallback: Boolean) {
+        var useHardwareCanvas = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
         try {
             while (!cancelled.get() && session == currentSessionId.get()) {
                 var nextBmp: Bitmap? = null
@@ -526,16 +567,26 @@ class NativeVideoEncoder(private val context: Context) : MethodChannel.MethodCal
                 }
 
                 val bmp = nextBmp ?: break
-                val surface = inputSurface ?: break
-                val canvas = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    surface.lockHardwareCanvas()
-                } else {
-                    surface.lockCanvas(null)
-                }
+                val surface = inputSurface
                 try {
-                    canvas.drawBitmap(bmp, 0f, 0f, null)
+                    if (surface == null) break
+                    val canvas = if (useHardwareCanvas) {
+                        try {
+                            surface.lockHardwareCanvas()
+                        } catch (e: Exception) {
+                            Log.w(TAG, "lockHardwareCanvas unsupported on codec surface, falling back to lockCanvas: ${e.message}")
+                            useHardwareCanvas = false
+                            surface.lockCanvas(null)
+                        }
+                    } else {
+                        surface.lockCanvas(null)
+                    }
+                    try {
+                        canvas.drawBitmap(bmp, 0f, 0f, null)
+                    } finally {
+                        surface.unlockCanvasAndPost(canvas)
+                    }
                 } finally {
-                    surface.unlockCanvasAndPost(canvas)
                     if (bitmapPool?.offer(bmp) != true) {
                         bmp.recycle()
                     }
@@ -659,6 +710,10 @@ class NativeVideoEncoder(private val context: Context) : MethodChannel.MethodCal
                         audioErrorMsg = res.errorMessage ?: "فشل ترميز الصوت."
                     }
                 }
+            }
+
+            if (!finishedTempVideo.exists() || finishedTempVideo.length() <= 0L) {
+                throw IllegalStateException("Encoded video stream is empty (emittedFrames=$emittedFrames)")
             }
 
             if (readyAudioFile != null) {

@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/engine/scene_evaluator.dart';
+import '../../core/math/transform_25d.dart';
 import '../../core/models/media_asset.dart';
 import '../../core/models/paradox_project.dart';
 import '../../services/asset_image_cache.dart';
@@ -27,24 +28,60 @@ class SceneRenderer {
   }) {
     final stageRect = Offset.zero & stageSize;
 
-    // 1. Background fill
+    // 1. Background fill (respecting active Shot background override if any)
     canvas.save();
     canvas.clipRect(stageRect);
-    _bgPaint.color = Color(project.backgroundColorValue);
+    _bgPaint.color = Color(
+      scene.backgroundColorOverride ?? project.backgroundColorValue,
+    );
     canvas.drawRect(stageRect, _bgPaint);
 
     if (drawDepthGrid) {
-      _drawSubtle25DGrid(canvas, stageSize, scene);
+      final gridScene = scene.activeShots.isNotEmpty
+          ? scene.activeShots.last.scene
+          : scene;
+      _drawSubtle25DGrid(canvas, stageSize, gridScene);
     }
 
-    // 2. Render each visible 2.5D layer in back-to-front painter's order
-    final layers = scene.layersBackToFront;
+    // 2. Render active nested shots (each with its own internal 2.5D camera & layers)
+    for (final evalShot in scene.activeShots) {
+      _renderLayerList(
+        canvas: canvas,
+        stageSize: stageSize,
+        project: project,
+        camera: evalShot.scene.camera,
+        layers: evalShot.scene.layersBackToFront,
+        imageCache: imageCache,
+      );
+    }
+
+    // 3. Render master 2.5D overlay layers (if any) back-to-front
+    _renderLayerList(
+      canvas: canvas,
+      stageSize: stageSize,
+      project: project,
+      camera: scene.camera,
+      layers: scene.layersBackToFront,
+      imageCache: imageCache,
+    );
+
+    canvas.restore();
+  }
+
+  static void _renderLayerList({
+    required Canvas canvas,
+    required Size stageSize,
+    required ParadoxProject project,
+    required EvaluatedCamera25D camera,
+    required List<EvaluatedLayer> layers,
+    required AssetImageCache imageCache,
+  }) {
     for (var i = 0; i < layers.length; i++) {
       final evalLayer = layers[i];
       final layer = evalLayer.layer;
       final asset = project.findAsset(layer.assetId);
 
-      final matrix = scene.camera.composeLayerCanvasMatrix(
+      final matrix = camera.composeLayerCanvasMatrix(
         worldMatrix: evalLayer.worldMatrix,
         stageWidth: stageSize.width,
         stageHeight: stageSize.height,
@@ -73,8 +110,6 @@ class SceneRenderer {
 
       canvas.restore();
     }
-
-    canvas.restore();
   }
 
   static void _drawLayerVisual({

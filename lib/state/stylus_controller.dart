@@ -54,6 +54,7 @@ class StylusController extends ChangeNotifier {
   double _simplifyTolerance = 14.0;
 
   bool _isHovering = false;
+  DateTime _lastHoverAt = DateTime.fromMillisecondsSinceEpoch(0);
   Offset _hoverLocalPosition = Offset.zero;
   Vec2 _hoverStagePosition = Vec2.zero;
   double _lastPressure = 0.0;
@@ -61,6 +62,7 @@ class StylusController extends ChangeNotifier {
   PointerDeviceKind _lastDeviceKind = PointerDeviceKind.touch;
   DateTime _lastStylusSeen = DateTime.fromMillisecondsSinceEpoch(0);
   int _palmRejectedCount = 0;
+  String? _lastTouchBlockMessage;
 
   StylusTool get activeTool => _activeTool;
   PalmRejectionMode get palmRejectionMode => _palmRejectionMode;
@@ -70,13 +72,16 @@ class StylusController extends ChangeNotifier {
   double get pathSmoothing => _pathSmoothing;
   double get simplifyTolerance => _simplifyTolerance;
 
-  bool get isHovering => _isHovering;
+  bool get isHovering =>
+      _isHovering &&
+      DateTime.now().difference(_lastHoverAt).inMilliseconds < 500;
   Offset get hoverLocalPosition => _hoverLocalPosition;
   Vec2 get hoverStagePosition => _hoverStagePosition;
   double get lastPressure => _lastPressure;
   double get lastTiltRad => _lastTiltRad;
   PointerDeviceKind get lastDeviceKind => _lastDeviceKind;
   int get palmRejectedCount => _palmRejectedCount;
+  String? get lastTouchBlockMessage => _lastTouchBlockMessage;
 
   bool get isStylusRecentlyActive =>
       DateTime.now().difference(_lastStylusSeen).inMilliseconds < 700;
@@ -106,6 +111,15 @@ class StylusController extends ChangeNotifier {
   void setPalmRejectionMode(PalmRejectionMode mode) {
     if (_palmRejectionMode == mode) return;
     _palmRejectionMode = mode;
+    if (mode != PalmRejectionMode.stylusOnly) {
+      _lastTouchBlockMessage = null;
+    }
+    notifyListeners();
+  }
+
+  void clearTouchBlockMessage() {
+    if (_lastTouchBlockMessage == null) return;
+    _lastTouchBlockMessage = null;
     notifyListeners();
   }
 
@@ -151,6 +165,7 @@ class StylusController extends ChangeNotifier {
     }
     _lastDeviceKind = event.kind;
     _isHovering = true;
+    _lastHoverAt = DateTime.now();
     _hoverLocalPosition = event.localPosition;
     _hoverStagePosition = stagePos;
     _lastTiltRad = event.tilt;
@@ -192,28 +207,41 @@ class StylusController extends ChangeNotifier {
       if (isStylusKind(kind)) {
         _lastStylusSeen = DateTime.now();
       }
+      if (_lastTouchBlockMessage != null) {
+        _lastTouchBlockMessage = null;
+        notifyListeners();
+      }
       return true;
     }
 
     if (_palmRejectionMode == PalmRejectionMode.allInput) {
+      if (_lastTouchBlockMessage != null) {
+        _lastTouchBlockMessage = null;
+        notifyListeners();
+      }
       return true;
     }
 
     if (_palmRejectionMode == PalmRejectionMode.stylusOnly) {
       _palmRejectedCount++;
+      _lastTouchBlockMessage = 'وضع «القلم فقط» مفعّل — اضغط هنا لتفعيل اللمس';
       notifyListeners();
       return false;
     }
 
     // Smart Palm Rejection:
-    // 1. Reject touch while stylus is hovering or was active within 700ms
+    // 1. Reject touch while stylus is actively hovering or was active within 700ms
     // 2. Reject unusually large contact radius (palm / heel of hand resting on tablet)
     final isLargePalmContact =
-        event.radiusMajor > 26.0 || event.size > 0.28;
-    if (_isHovering || isStylusRecentlyActive || isLargePalmContact) {
+        event.radiusMajor > 38.0 || event.size > 0.55;
+    if (isHovering || isStylusRecentlyActive || isLargePalmContact) {
       _palmRejectedCount++;
       notifyListeners();
       return false;
+    }
+    if (_lastTouchBlockMessage != null) {
+      _lastTouchBlockMessage = null;
+      notifyListeners();
     }
     return true;
   }

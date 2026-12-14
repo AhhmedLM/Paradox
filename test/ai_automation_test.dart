@@ -141,6 +141,100 @@ void main() {
         client.close(force: true);
       }
     });
+
+    test('nested Shots commands support atomic batching, shotId scoping, split, pack, and undo/redo', () {
+      // 1. Atomic batch creating 2 Shots and configuring layers/camera/audio inside each shot
+      final batchRes = engine.execute('batch', {
+        'label': 'بناء مشهد متعدد اللقطات',
+        'commands': [
+          {
+            'type': 'add_shot',
+            'params': {'id': 'ai_shot_1', 'name': 'الافتتاح', 'duration': 4.0},
+          },
+          {
+            'type': 'enter_shot',
+            'params': {'shotId': 'ai_shot_1'},
+          },
+          {
+            'type': 'add_layer',
+            'params': {
+              'id': 's1_crystal',
+              'name': 'بلورة اللقطة 1',
+              'proceduralPreset': 'floating_crystal',
+              'z': 80,
+            },
+          },
+          {
+            'type': 'set_camera_keyframe',
+            'params': {'property': 'x', 'time': 2.0, 'value': 120.0},
+          },
+          {
+            'type': 'exit_shot',
+            'params': {},
+          },
+          {
+            'type': 'add_shot',
+            'params': {'id': 'ai_shot_2', 'name': 'الذروة', 'duration': 5.0},
+          },
+          {
+            'type': 'add_layer',
+            'params': {
+              'shotId': 'ai_shot_2',
+              'id': 's2_rings',
+              'name': 'حلقات اللقطة 2',
+              'proceduralPreset': 'neon_rings',
+            },
+          },
+        ],
+      }, source: 'mcp');
+
+      expect(batchRes.ok, isTrue);
+      expect(engine.activeShotId, isNull);
+      expect(engine.project.shots.length, 2);
+      expect(engine.project.findShot('ai_shot_1')!.layers.length, 1);
+      expect(engine.project.findShot('ai_shot_1')!.camera.tracks.isNotEmpty, isTrue);
+      expect(engine.project.findShot('ai_shot_2')!.startTime, closeTo(4.0, 0.01));
+      expect(engine.project.findShot('ai_shot_2')!.layers.first.id, 's2_rings');
+
+      // 2. Duplicate shot deep-clones with fresh IDs
+      final dupRes = engine.execute('duplicate_shot', {'shotId': 'ai_shot_1'});
+      expect(dupRes.ok, isTrue);
+      final dupId = dupRes.data['shotId'] as String;
+      final dupShot = engine.project.findShot(dupId)!;
+      expect(dupShot.layers.length, 1);
+      expect(dupShot.layers.first.id, isNot('s1_crystal'));
+      expect(dupShot.startTime, closeTo(4.0, 0.01));
+
+      // 3. Split shot creates two sequential shots preserving internal trimStart
+      final splitRes = engine.execute('split_shot', {
+        'shotId': 'ai_shot_2',
+        'time': 6.0,
+      });
+      expect(splitRes.ok, isTrue);
+      final leftShot = engine.project.findShot(splitRes.data['leftShotId'] as String)!;
+      final rightShot = engine.project.findShot(splitRes.data['rightShotId'] as String)!;
+      expect(leftShot.duration, closeTo(2.0, 0.01));
+      expect(rightShot.startTime, closeTo(6.0, 0.01));
+      expect(rightShot.duration, closeTo(3.0, 0.01));
+      expect(rightShot.trimStart, closeTo(2.0, 0.01));
+
+      // 4. Undo/redo rolls back split cleanly
+      expect(engine.execute('undo', const {}).ok, isTrue);
+      expect(engine.project.findShot('ai_shot_2')!.duration, closeTo(5.0, 0.01));
+      expect(engine.execute('redo', const {}).ok, isTrue);
+      expect(engine.project.findShot('ai_shot_2')!.duration, closeTo(2.0, 0.01));
+
+      // 5. Pack master demo layers into a self-contained Shot
+      final masterCount = engine.project.layers.length;
+      expect(masterCount, greaterThan(0));
+      final packRes = engine.execute('pack_layers_into_shot', {
+        'name': 'مشهد مجمّع',
+      });
+      expect(packRes.ok, isTrue);
+      expect(engine.project.layers, isEmpty);
+      final packedShot = engine.project.findShot(packRes.data['shotId'] as String)!;
+      expect(packedShot.layers.length, masterCount);
+    });
   });
 }
 

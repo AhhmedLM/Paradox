@@ -8,6 +8,7 @@ import '../models/audio_track.dart';
 import '../models/keyframe.dart';
 import '../models/layer_node.dart';
 import '../models/paradox_project.dart';
+import '../models/shot_clip.dart';
 
 /// Evaluated 2.5D state of a single image layer at a specific timestamp.
 class EvaluatedLayer {
@@ -35,12 +36,30 @@ class EvaluatedAudioClip {
     required this.clip,
     required this.clipLocalTime,
     required this.effectiveGain,
+    this.sourceShotId,
   });
 
   final AudioTrack track;
   final AudioClip clip;
   final double clipLocalTime;
   final double effectiveGain;
+  final String? sourceShotId;
+
+  String get playbackKey =>
+      sourceShotId == null ? clip.id : '$sourceShotId::${clip.id}';
+}
+
+/// Active nested [ShotClip] evaluated at its local timeline timestamp.
+class EvaluatedShot {
+  const EvaluatedShot({
+    required this.shot,
+    required this.localTime,
+    required this.scene,
+  });
+
+  final ShotClip shot;
+  final double localTime;
+  final EvaluatedScene scene;
 }
 
 /// Complete deterministic snapshot of the Paradox scene at time [time].
@@ -51,6 +70,8 @@ class EvaluatedScene {
     required this.layersBackToFront,
     required this.layerById,
     required this.activeAudioClips,
+    this.activeShots = const [],
+    this.backgroundColorOverride,
   });
 
   final double time;
@@ -61,6 +82,8 @@ class EvaluatedScene {
   final List<EvaluatedLayer> layersBackToFront;
   final Map<String, EvaluatedLayer> layerById;
   final List<EvaluatedAudioClip> activeAudioClips;
+  final List<EvaluatedShot> activeShots;
+  final int? backgroundColorOverride;
 }
 
 /// Deterministic 2.5D scene evaluator shared by the live tablet viewport,
@@ -141,9 +164,40 @@ class SceneEvaluator {
           .compareTo(b.projectedCenter.cameraDepth),
     );
 
-    // Evaluate active audio clips considering solo / mute states.
-    final hasAnySolo = project.audioTracks.any((tr) => tr.solo);
+    // Evaluate nested shots active at master time `t` (strictly single-level).
+    final evaluatedShots = <EvaluatedShot>[];
     final activeAudio = <EvaluatedAudioClip>[];
+    int? bgOverride;
+
+    for (final shot in project.shots) {
+      if (!shot.containsTime(t)) continue;
+      final localT = shot.masterToLocalTime(t);
+      final shotScene = evaluate(shot.toSubProject(project), localT);
+      evaluatedShots.add(
+        EvaluatedShot(
+          shot: shot,
+          localTime: localT,
+          scene: shotScene,
+        ),
+      );
+      if (shot.backgroundColorValue != null) {
+        bgOverride = shot.backgroundColorValue;
+      }
+      for (final ac in shotScene.activeAudioClips) {
+        activeAudio.add(
+          EvaluatedAudioClip(
+            track: ac.track,
+            clip: ac.clip,
+            clipLocalTime: ac.clipLocalTime,
+            effectiveGain: ac.effectiveGain,
+            sourceShotId: shot.id,
+          ),
+        );
+      }
+    }
+
+    // Evaluate active master audio clips considering solo / mute states.
+    final hasAnySolo = project.audioTracks.any((tr) => tr.solo);
     for (final track in project.audioTracks) {
       if (track.muted) continue;
       if (hasAnySolo && !track.solo) continue;
@@ -168,6 +222,8 @@ class SceneEvaluator {
       layersBackToFront: visibleList,
       layerById: evaluatedAll,
       activeAudioClips: activeAudio,
+      activeShots: evaluatedShots,
+      backgroundColorOverride: bgOverride,
     );
   }
 

@@ -6,11 +6,12 @@ import '../../core/models/audio_track.dart';
 import '../../core/models/camera_25d.dart';
 import '../../core/models/keyframe.dart';
 import '../../core/models/layer_node.dart';
+import '../../core/models/shot_clip.dart';
 import '../../state/studio_controller.dart';
 import '../../state/stylus_controller.dart';
 import '../common/numeric_scrub_field.dart';
 
-/// Monochrome 2.5D Layer, Camera, and Audio Clip Properties Inspector inside «مخصص».
+/// Monochrome 2.5D Shot, Layer, Camera, and Audio Clip Properties Inspector inside «مخصص».
 class PropertiesInspector extends StatelessWidget {
   const PropertiesInspector({
     super.key,
@@ -30,6 +31,13 @@ class PropertiesInspector extends StatelessWidget {
       return _buildAudioInspector();
     }
 
+    final selectedShot = controller.selectedShot;
+    if (!controller.isInsideShot &&
+        selectedShot != null &&
+        controller.selectedLayer == null) {
+      return _buildShotInspector(context, selectedShot);
+    }
+
     final layer = controller.selectedLayer;
     final eval = controller.selectedEvaluatedLayer;
     if (layer == null || eval == null) {
@@ -37,7 +45,7 @@ class PropertiesInspector extends StatelessWidget {
         child: Padding(
           padding: EdgeInsets.all(16),
           child: Text(
-            'اختر طبقة صورة أو الكاميرا أو مقطعاً صوتياً لتعديل خصائصه',
+            'اختر لقطة أو طبقة صورة أو الكاميرا أو مقطعاً صوتياً لتعديل خصائصه',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 11.5,
@@ -50,12 +58,13 @@ class PropertiesInspector extends StatelessWidget {
     }
 
     final t = eval.localTransform;
-    final availableParents = controller.project.layers
+    final scopeProj = controller.activeTimelineProject;
+    final availableParents = scopeProj.layers
         .where(
           (l) =>
               l.id != layer.id &&
               !SceneEvaluator.wouldCreateHierarchyCycle(
-                controller.project,
+                scopeProj,
                 layer.id,
                 l.id,
               ),
@@ -81,6 +90,12 @@ class PropertiesInspector extends StatelessWidget {
                 ),
               ),
             ),
+            _smallIconBtn(
+              icon: Icons.restart_alt_rounded,
+              tooltip: 'إعادة ضبط التحويلات',
+              onTap: controller.resetSelectedTransform,
+            ),
+            const SizedBox(width: 4),
             _smallIconBtn(
               icon: Icons.copy_outlined,
               tooltip: 'تكرار الطبقة',
@@ -142,17 +157,14 @@ class PropertiesInspector extends StatelessWidget {
                 value: t.z.clamp(-600.0, 400.0),
                 min: -600.0,
                 max: 400.0,
+                onChangeStart: (_) => controller.captureUndoSnapshot(),
                 onChanged: (v) => controller.setLayerPropertyValue(
                   layer.id,
                   AnimProperty.z,
                   v,
                   recordUndo: false,
                 ),
-                onChangeEnd: (v) => controller.setLayerPropertyValue(
-                  layer.id,
-                  AnimProperty.z,
-                  v,
-                ),
+                onChangeEnd: (_) => controller.setStatusMessage(null),
               ),
             ],
           ),
@@ -166,6 +178,9 @@ class PropertiesInspector extends StatelessWidget {
               child: NumericScrubField(
                 label: 'X',
                 value: t.x,
+                resetValue: 0.0,
+                onScrubStart: controller.captureUndoSnapshot,
+                onScrubEnd: () => controller.setStatusMessage(null),
                 hasKeyframe: _hasKeyframeNear(layer, AnimProperty.x),
                 onKeyframeTap: () => _toggleLayerKey(layer, AnimProperty.x, t.x),
                 onChanged: (v) => controller.setLayerPropertyValue(
@@ -181,6 +196,9 @@ class PropertiesInspector extends StatelessWidget {
               child: NumericScrubField(
                 label: 'Y',
                 value: t.y,
+                resetValue: 0.0,
+                onScrubStart: controller.captureUndoSnapshot,
+                onScrubEnd: () => controller.setStatusMessage(null),
                 hasKeyframe: _hasKeyframeNear(layer, AnimProperty.y),
                 onKeyframeTap: () => _toggleLayerKey(layer, AnimProperty.y, t.y),
                 onChanged: (v) => controller.setLayerPropertyValue(
@@ -202,6 +220,9 @@ class PropertiesInspector extends StatelessWidget {
               child: NumericScrubField(
                 label: 'حجم X',
                 value: t.scaleX,
+                resetValue: 1.0,
+                onScrubStart: controller.captureUndoSnapshot,
+                onScrubEnd: () => controller.setStatusMessage(null),
                 min: 0.05,
                 max: 6.0,
                 step: 0.01,
@@ -222,6 +243,9 @@ class PropertiesInspector extends StatelessWidget {
               child: NumericScrubField(
                 label: 'حجم Y',
                 value: t.scaleY,
+                resetValue: 1.0,
+                onScrubStart: controller.captureUndoSnapshot,
+                onScrubEnd: () => controller.setStatusMessage(null),
                 min: 0.05,
                 max: 6.0,
                 step: 0.01,
@@ -248,6 +272,9 @@ class PropertiesInspector extends StatelessWidget {
               child: NumericScrubField(
                 label: 'ميل X',
                 value: t.rotXDeg,
+                resetValue: 0.0,
+                onScrubStart: controller.captureUndoSnapshot,
+                onScrubEnd: () => controller.setStatusMessage(null),
                 min: -180,
                 max: 180,
                 step: 0.6,
@@ -268,6 +295,9 @@ class PropertiesInspector extends StatelessWidget {
               child: NumericScrubField(
                 label: 'التفاف Y',
                 value: t.rotYDeg,
+                resetValue: 0.0,
+                onScrubStart: controller.captureUndoSnapshot,
+                onScrubEnd: () => controller.setStatusMessage(null),
                 min: -180,
                 max: 180,
                 step: 0.6,
@@ -292,6 +322,9 @@ class PropertiesInspector extends StatelessWidget {
               child: NumericScrubField(
                 label: 'دوران Z',
                 value: t.rotZDeg,
+                resetValue: 0.0,
+                onScrubStart: controller.captureUndoSnapshot,
+                onScrubEnd: () => controller.setStatusMessage(null),
                 min: -720,
                 max: 720,
                 step: 0.8,
@@ -312,6 +345,9 @@ class PropertiesInspector extends StatelessWidget {
               child: NumericScrubField(
                 label: 'الشفافية',
                 value: t.opacity * 100.0,
+                resetValue: 100.0,
+                onScrubStart: controller.captureUndoSnapshot,
+                onScrubEnd: () => controller.setStatusMessage(null),
                 min: 0,
                 max: 100,
                 step: 1.0,
@@ -492,6 +528,319 @@ class PropertiesInspector extends StatelessWidget {
     );
   }
 
+  Future<void> _showRenameShotDialog(BuildContext context, ShotClip shot) async {
+    final ctrl = TextEditingController(text: shot.name);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('تسمية اللقطة', style: TextStyle(fontSize: 14)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'اسم اللقطة'),
+          onSubmitted: (_) => Navigator.of(ctx).pop(true),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('حفظ'),
+          ),
+        ],
+      ),
+    );
+    final trimmed = ctrl.text.trim();
+    ctrl.dispose();
+    if (ok == true && trimmed.isNotEmpty) {
+      controller.dispatch('update_shot', {
+        'shotId': shot.id,
+        'name': trimmed,
+      });
+    }
+  }
+
+  Widget _buildShotInspector(BuildContext context, ShotClip shot) {
+    final accent = Color(shot.accentColorValue);
+    final canSplit = !shot.locked &&
+        controller.currentTime >= shot.startTime + 0.25 &&
+        controller.currentTime <= shot.endTime - 0.25;
+
+    return ListView(
+      padding: const EdgeInsets.all(8),
+      children: [
+        Row(
+          children: [
+            Container(
+              width: 9,
+              height: 9,
+              decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                shot.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: ParadoxColors.textPrimary,
+                  letterSpacing: 0,
+                ),
+              ),
+            ),
+            _smallIconBtn(
+              icon: Icons.edit_outlined,
+              tooltip: 'تسمية اللقطة',
+              onTap: () => _showRenameShotDialog(context, shot),
+            ),
+            const SizedBox(width: 4),
+            _smallIconBtn(
+              icon: Icons.copy_outlined,
+              tooltip: 'تكرار اللقطة',
+              onTap: () => controller.duplicateShot(shot.id),
+            ),
+            const SizedBox(width: 4),
+            _smallIconBtn(
+              icon: Icons.delete_outline_rounded,
+              tooltip: 'حذف اللقطة',
+              color: ParadoxColors.accentRose,
+              onTap: () => controller.dispatch('delete_shot', {
+                'shotId': shot.id,
+              }),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+
+        // Primary CTA: open nested Shot timeline
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton.icon(
+            onPressed: () => controller.enterShot(shot.id),
+            style: FilledButton.styleFrom(
+              backgroundColor: accent,
+              foregroundColor: Colors.black,
+              padding: const EdgeInsets.symmetric(vertical: 9),
+            ),
+            icon: const Icon(Icons.open_in_new_rounded, size: 15),
+            label: const Text(
+              'فتح التايم لاين الداخلي للقطة',
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+          decoration: BoxDecoration(
+            color: ParadoxColors.bgDeep,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: ParadoxColors.borderSubtle),
+          ),
+          child: Text(
+            '${shot.layers.length} طبقات • ${shot.audioTracks.length} مسار صوتي • المحتوى ${shot.internalDuration.toStringAsFixed(1)}ث',
+            style: const TextStyle(
+              fontSize: 10.5,
+              color: ParadoxColors.textSecondary,
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+
+        Row(
+          children: [
+            Expanded(
+              child: NumericScrubField(
+                label: 'البداية',
+                value: shot.startTime,
+                resetValue: 0.0,
+                onScrubStart: controller.captureUndoSnapshot,
+                onScrubEnd: () => controller.setStatusMessage(null),
+                min: 0,
+                max: 86400,
+                step: 0.05,
+                decimals: 2,
+                suffix: 'ث',
+                onChanged: (v) => controller.dispatch(
+                  'update_shot',
+                  {'shotId': shot.id, 'startTime': v},
+                  recordUndo: false,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: NumericScrubField(
+                label: 'المدة',
+                value: shot.duration,
+                resetValue: 4.0,
+                onScrubStart: controller.captureUndoSnapshot,
+                onScrubEnd: () => controller.setStatusMessage(null),
+                min: 0.25,
+                max: 86400,
+                step: 0.05,
+                decimals: 2,
+                suffix: 'ث',
+                onChanged: (v) => controller.dispatch(
+                  'update_shot',
+                  {'shotId': shot.id, 'duration': v},
+                  recordUndo: false,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        NumericScrubField(
+          label: 'إزاحة داخلية (Trim)',
+          value: shot.trimStart,
+          resetValue: 0.0,
+          onScrubStart: controller.captureUndoSnapshot,
+          onScrubEnd: () => controller.setStatusMessage(null),
+          min: 0,
+          max: 86400,
+          step: 0.05,
+          decimals: 2,
+          suffix: 'ث',
+          onChanged: (v) => controller.dispatch(
+            'update_shot',
+            {'shotId': shot.id, 'trimStart': v},
+            recordUndo: false,
+          ),
+        ),
+        const SizedBox(height: 8),
+
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            ActionChip(
+              avatar: const Icon(Icons.fit_screen_outlined, size: 14),
+              label: const Text('مطابقة المدة', style: TextStyle(fontSize: 10.5)),
+              onPressed: () => controller.fitShotDurationToContent(shot.id),
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.call_split_rounded, size: 14),
+              label: const Text('تقسيم عند المؤشر', style: TextStyle(fontSize: 10.5)),
+              onPressed: canSplit
+                  ? () => controller.splitShotAtPlayhead(shot.id)
+                  : null,
+            ),
+            ActionChip(
+              avatar: Icon(
+                shot.visible
+                    ? Icons.visibility_outlined
+                    : Icons.visibility_off_outlined,
+                size: 14,
+              ),
+              label: Text(
+                shot.visible ? 'ظاهرة' : 'مخفية',
+                style: const TextStyle(fontSize: 10.5),
+              ),
+              onPressed: () => controller.dispatch('update_shot', {
+                'shotId': shot.id,
+                'visible': !shot.visible,
+              }),
+            ),
+            ActionChip(
+              avatar: Icon(
+                shot.locked ? Icons.lock_outline_rounded : Icons.lock_open_rounded,
+                size: 14,
+              ),
+              label: Text(
+                shot.locked ? 'مقفلة' : 'مفتوحة',
+                style: const TextStyle(fontSize: 10.5),
+              ),
+              onPressed: () => controller.dispatch('update_shot', {
+                'shotId': shot.id,
+                'locked': !shot.locked,
+              }),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+
+        const Text(
+          'لون تمييز اللقطة',
+          style: TextStyle(
+            fontSize: 10.5,
+            color: ParadoxColors.textSecondary,
+          ),
+        ),
+        const SizedBox(height: 5),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final c in ShotClip.paletteColors)
+              InkWell(
+                onTap: () => controller.dispatch('update_shot', {
+                  'shotId': shot.id,
+                  'accentColor': c,
+                }),
+                borderRadius: BorderRadius.circular(99),
+                child: Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: Color(c),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: shot.accentColorValue == c
+                          ? Colors.white
+                          : Colors.transparent,
+                      width: 2,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+
+        const Text(
+          'خلفية اللقطة المستقلة',
+          style: TextStyle(
+            fontSize: 10.5,
+            color: ParadoxColors.textSecondary,
+          ),
+        ),
+        const SizedBox(height: 5),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            ChoiceChip(
+              label: const Text('خلفية المشروع', style: TextStyle(fontSize: 10)),
+              selected: shot.backgroundColorValue == null,
+              onSelected: (_) => controller.dispatch('update_shot', {
+                'shotId': shot.id,
+                'clearBackground': true,
+              }),
+            ),
+            for (final preset in const [
+              (color: 0xFF050507, label: 'أسود'),
+              (color: 0xFF0A1124, label: 'كحلي ليلي'),
+              (color: 0xFF130B20, label: 'بنفسجي عميق'),
+            ])
+              ChoiceChip(
+                label: Text(preset.label, style: const TextStyle(fontSize: 10)),
+                selected: shot.backgroundColorValue == preset.color,
+                onSelected: (_) => controller.dispatch('update_shot', {
+                  'shotId': shot.id,
+                  'backgroundColor': preset.color,
+                }),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
   Widget _buildCameraInspector() {
     final cam = controller.evaluatedScene.camera;
     void setCam(CameraProperty prop, double val) {
@@ -517,14 +866,29 @@ class PropertiesInspector extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(8),
       children: [
-        const Text(
-          'خصائص الكاميرا 2.5D',
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
-            color: ParadoxColors.textPrimary,
-            letterSpacing: 0,
-          ),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                controller.isInsideShot
+                    ? 'كاميرا اللقطة: ${controller.activeShot!.name}'
+                    : 'خصائص الكاميرا 2.5D',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: ParadoxColors.textPrimary,
+                  letterSpacing: 0,
+                ),
+              ),
+            ),
+            _smallIconBtn(
+              icon: Icons.restart_alt_rounded,
+              tooltip: 'إعادة ضبط الكاميرا',
+              onTap: controller.resetSelectedTransform,
+            ),
+          ],
         ),
         const SizedBox(height: 8),
         Row(
@@ -533,6 +897,9 @@ class PropertiesInspector extends StatelessWidget {
               child: NumericScrubField(
                 label: 'X',
                 value: cam.x,
+                resetValue: 0.0,
+                onScrubStart: controller.captureUndoSnapshot,
+                onScrubEnd: () => controller.setStatusMessage(null),
                 onChanged: (v) => setCam(CameraProperty.x, v),
               ),
             ),
@@ -541,6 +908,9 @@ class PropertiesInspector extends StatelessWidget {
               child: NumericScrubField(
                 label: 'Y',
                 value: cam.y,
+                resetValue: 0.0,
+                onScrubStart: controller.captureUndoSnapshot,
+                onScrubEnd: () => controller.setStatusMessage(null),
                 onChanged: (v) => setCam(CameraProperty.y, v),
               ),
             ),
@@ -553,6 +923,9 @@ class PropertiesInspector extends StatelessWidget {
               child: NumericScrubField(
                 label: 'اقتراب Z',
                 value: cam.z,
+                resetValue: 0.0,
+                onScrubStart: controller.captureUndoSnapshot,
+                onScrubEnd: () => controller.setStatusMessage(null),
                 min: -500,
                 max: 500,
                 onChanged: (v) => setCam(CameraProperty.z, v),
@@ -563,6 +936,9 @@ class PropertiesInspector extends StatelessWidget {
               child: NumericScrubField(
                 label: 'تكبير',
                 value: cam.zoom,
+                resetValue: 1.0,
+                onScrubStart: controller.captureUndoSnapshot,
+                onScrubEnd: () => controller.setStatusMessage(null),
                 min: 0.3,
                 max: 3.5,
                 step: 0.02,
@@ -576,6 +952,9 @@ class PropertiesInspector extends StatelessWidget {
         NumericScrubField(
           label: 'البعد البؤري (المنظور)',
           value: cam.focalLength,
+          resetValue: 900.0,
+          onScrubStart: controller.captureUndoSnapshot,
+          onScrubEnd: () => controller.setStatusMessage(null),
           min: 350,
           max: 2400,
           step: 8,
@@ -589,6 +968,9 @@ class PropertiesInspector extends StatelessWidget {
               child: NumericScrubField(
                 label: 'إمالة X',
                 value: cam.rotXDeg,
+                resetValue: 0.0,
+                onScrubStart: controller.captureUndoSnapshot,
+                onScrubEnd: () => controller.setStatusMessage(null),
                 min: -35,
                 max: 35,
                 step: 0.25,
@@ -601,6 +983,9 @@ class PropertiesInspector extends StatelessWidget {
               child: NumericScrubField(
                 label: 'التفاف Y',
                 value: cam.rotYDeg,
+                resetValue: 0.0,
+                onScrubStart: controller.captureUndoSnapshot,
+                onScrubEnd: () => controller.setStatusMessage(null),
                 min: -35,
                 max: 35,
                 step: 0.25,
@@ -625,8 +1010,9 @@ class PropertiesInspector extends StatelessWidget {
 
   Widget _buildAudioInspector() {
     final trackId = controller.selectedAudioTrackId;
-    final AudioTrack? track =
-        trackId == null ? null : controller.project.findAudioTrack(trackId);
+    final AudioTrack? track = trackId == null
+        ? null
+        : controller.activeTimelineProject.findAudioTrack(trackId);
     if (track == null) return const SizedBox.shrink();
 
     AudioClip? selectedClip;
@@ -666,6 +1052,9 @@ class PropertiesInspector extends StatelessWidget {
         NumericScrubField(
           label: 'مستوى الصوت',
           value: track.volume * 100,
+          resetValue: 100.0,
+          onScrubStart: controller.captureUndoSnapshot,
+          onScrubEnd: () => controller.setStatusMessage(null),
           min: 0,
           max: 150,
           step: 1,
@@ -695,6 +1084,9 @@ class PropertiesInspector extends StatelessWidget {
                 child: NumericScrubField(
                   label: 'البداية',
                   value: selectedClip.startTime,
+                  resetValue: 0.0,
+                  onScrubStart: controller.captureUndoSnapshot,
+                  onScrubEnd: () => controller.setStatusMessage(null),
                   min: 0,
                   max: 86400,
                   step: 0.05,
@@ -716,6 +1108,8 @@ class PropertiesInspector extends StatelessWidget {
                 child: NumericScrubField(
                   label: 'المدة',
                   value: selectedClip.duration,
+                  onScrubStart: controller.captureUndoSnapshot,
+                  onScrubEnd: () => controller.setStatusMessage(null),
                   min: 0.2,
                   max: 86400,
                   step: 0.05,
@@ -741,6 +1135,9 @@ class PropertiesInspector extends StatelessWidget {
                 child: NumericScrubField(
                   label: 'تلاشي دخول',
                   value: selectedClip.fadeIn,
+                  resetValue: 0.0,
+                  onScrubStart: controller.captureUndoSnapshot,
+                  onScrubEnd: () => controller.setStatusMessage(null),
                   min: 0,
                   max: 4,
                   step: 0.05,
@@ -762,6 +1159,9 @@ class PropertiesInspector extends StatelessWidget {
                 child: NumericScrubField(
                   label: 'تلاشي خروج',
                   value: selectedClip.fadeOut,
+                  resetValue: 0.0,
+                  onScrubStart: controller.captureUndoSnapshot,
+                  onScrubEnd: () => controller.setStatusMessage(null),
                   min: 0,
                   max: 4,
                   step: 0.05,

@@ -2,13 +2,17 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:paradox/core/models/audio_track.dart';
+import 'package:paradox/core/models/media_asset.dart';
 import 'package:paradox/core/models/paradox_project.dart';
 import 'package:paradox/main.dart';
 import 'package:paradox/services/asset_image_cache.dart';
 import 'package:paradox/services/frame_exporter_service.dart';
 import 'package:paradox/services/project_storage_service.dart';
+import 'package:paradox/services/video_exporter_service.dart';
 import 'package:paradox/state/studio_controller.dart';
 import 'package:paradox/state/stylus_controller.dart';
 
@@ -62,7 +66,7 @@ void main() {
   );
 
   testWidgets(
-    'Paradox Studio RTL Landscape Tablet layout places all 5 regions accurately with zero overflow',
+    'Paradox Studio RTL Landscape Tablet layout places all 5 regions accurately with zero overflow at 1280x800 and 1024x640',
     (tester) async {
       tester.view.physicalSize = const Size(1280, 800);
       tester.view.devicePixelRatio = 1.0;
@@ -136,9 +140,71 @@ void main() {
         controller.setCustomTab(tab);
         await tester.pump();
       }
+
+      // Also verify smaller tablet viewport (1024x640) renders with zero overflow
+      tester.view.physicalSize = const Size(1024, 640);
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('Quick Guide, Sidebar collapse toggle, and Canvas Undo work smoothly', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final tempDir = Directory.systemTemp.createTempSync('paradox_ux_test_');
+    addTearDown(() {
+      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+    });
+
+    final controller = StudioController(
+      storageService: ProjectStorageService(overrideBaseDirectory: tempDir),
+      autoStartAiServer: false,
+      enableAudioPlayback: false,
+      autoSaveEnabled: false,
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      ParadoxApp(controller: controller, startInEditor: true),
+    );
+    await tester.pump(const Duration(milliseconds: 250));
+
+    // Open Quick Guide dialog (`?`) and close it
+    await tester.tap(find.byKey(const Key('quick_guide_button')));
+    await tester.pumpAndSettle();
+    expect(find.text('دليل استخدام Paradox السريع'), findsOneWidget);
+    await tester.tap(find.text('فهمت'));
+    await tester.pumpAndSettle();
+    expect(find.text('دليل استخدام Paradox السريع'), findsNothing);
+
+    // Toggle sidebar collapse & expand
+    expect(find.byKey(const Key('paradox_media_browser')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('toggle_sidebar_button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('paradox_media_browser')), findsNothing);
+    await tester.tap(find.byKey(const Key('toggle_sidebar_button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('paradox_media_browser')), findsOneWidget);
+
+    // Drag inside Viewport to move selected layer -> Undo restores original X
+    controller.selectLayer('layer_arch');
+    await tester.pump();
+    final vpCenter = tester.getCenter(find.byKey(const Key('paradox_viewport_panel')));
+    final beforeX = controller.selectedEvaluatedLayer!.localTransform.x;
+    await tester.dragFrom(vpCenter, const Offset(80, 0));
+    await tester.pump();
+    final afterX = controller.selectedEvaluatedLayer!.localTransform.x;
+    expect(afterX, isNot(closeTo(beforeX, 1e-2)));
+    expect(controller.canUndo, isTrue);
+    controller.undo();
+    await tester.pump();
+    expect(controller.selectedEvaluatedLayer!.localTransform.x, closeTo(beforeX, 1e-3));
+
+    expect(tester.takeException(), isNull);
+  });
 
   test('ProjectStorageService persists projects, index metadata, star, rename, duplicate, and delete', () async {
     final tempDir = await Directory.systemTemp.createTemp('paradox_storage_test_');
@@ -172,9 +238,18 @@ void main() {
     expect(list.length, 1);
   });
 
-  test('StylusController smart palm rejection blocks wide palm contacts while accepting S-Pen', () {
+  test('StylusController smart palm rejection blocks wide palm contacts while accepting S-Pen and normal finger touch', () {
     final stylus = StylusController();
     addTearDown(stylus.dispose);
+
+    // Normal finger touch (radius ~14, size ~0.18) before stylus hovers/touches is accepted
+    const normalFinger = PointerDownEvent(
+      kind: PointerDeviceKind.touch,
+      position: Offset(220, 220),
+      radiusMajor: 14.0,
+      size: 0.18,
+    );
+    expect(stylus.shouldAcceptCanvasPointer(normalFinger), isTrue);
 
     const stylusDown = PointerDownEvent(
       kind: PointerDeviceKind.stylus,
@@ -198,6 +273,7 @@ void main() {
       radiusMajor: 8.0,
     );
     expect(stylus.shouldAcceptCanvasPointer(fingerTouch), isFalse);
+    expect(stylus.lastTouchBlockMessage, isNotNull);
   });
 
   testWidgets('Offscreen FrameExporterService renders valid PNG frame bytes', (tester) async {
@@ -232,6 +308,145 @@ void main() {
     expect(bytes!.length, greaterThan(200));
     expect(bytes.sublist(0, 4), [0x89, 0x50, 0x4E, 0x47]);
   });
+
+  testWidgets(
+    'VideoExporterService streams multi-frame export via BinaryMessenger with MP3 + WAV audio clips',
+    (tester) async {
+      final tempDir = Directory.systemTemp.createTempSync('paradox_vid_pipe_');
+      addTearDown(() {
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
+
+      final mp3File = File('${tempDir.path}/sample_music.mp3');
+      mp3File.writeAsBytesSync(List<int>.filled(64, 0xFF));
+
+      final baseProj = ParadoxProject.createDemoProject();
+      final customProj = baseProj.copyWith(
+        assets: [
+          ...baseProj.assets,
+          MediaAsset(
+            id: 'asset_mp3',
+            name: 'موسيقى MP3',
+            type: MediaAssetType.audio,
+            filePath: mp3File.path,
+            durationSeconds: 3.0,
+          ),
+        ],
+        audioTracks: [
+          ...baseProj.audioTracks,
+          const AudioTrack(
+            id: 'track_mp3',
+            name: 'مسار MP3',
+            clips: [
+              AudioClip(
+                id: 'clip_mp3',
+                assetId: 'asset_mp3',
+                name: 'موسيقى MP3',
+                startTime: 0.0,
+                duration: 2.0,
+              ),
+            ],
+          ),
+        ],
+      );
+
+      final storage = ProjectStorageService(overrideBaseDirectory: tempDir);
+      final controller = StudioController(
+        initialProject: customProj,
+        storageService: storage,
+        autoStartAiServer: false,
+        enableAudioPlayback: false,
+        autoSaveEnabled: false,
+      );
+      addTearDown(controller.dispose);
+
+      Map<String, dynamic>? capturedStartArgs;
+      var streamedFrameCount = 0;
+
+      const codec = StandardMethodCodec();
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMessageHandler('com.paradox.studio/video_encoder', (msg) {
+        final call = codec.decodeMethodCall(msg);
+        if (call.method == 'startVideoEncoding') {
+          capturedStartArgs = Map<String, dynamic>.from(call.arguments as Map);
+          return Future<ByteData?>.value(
+            codec.encodeSuccessEnvelope({
+              'ok': true,
+              'binaryStreamSupported': true,
+              'parallelAudioStarted': true,
+            }),
+          );
+        }
+        if (call.method == 'finishVideoEncoding') {
+          return Future<ByteData?>.value(
+            codec.encodeSuccessEnvelope({
+              'outputPath': '${tempDir.path}/out.mp4',
+              'fileSizeBytes': 123456,
+              'encodedFrames': streamedFrameCount,
+              'audioIncluded': true,
+              'audioClipsCount': 2,
+            }),
+          );
+        }
+        if (call.method == 'cancelVideoEncoding') {
+          return Future<ByteData?>.value(codec.encodeSuccessEnvelope(true));
+        }
+        return Future<ByteData?>.value(codec.encodeSuccessEnvelope(true));
+      });
+      messenger.setMockMessageHandler('com.paradox.studio/video_frame_stream', (msg) {
+        expect(msg, isNotNull);
+        expect(msg!.lengthInBytes, 854 * 480 * 4);
+        streamedFrameCount++;
+        final ack = ByteData(1)..setUint8(0, 1);
+        return Future<ByteData?>.value(ack);
+      });
+      addTearDown(() {
+        messenger.setMockMessageHandler('com.paradox.studio/video_encoder', null);
+        messenger.setMockMessageHandler('com.paradox.studio/video_frame_stream', null);
+      });
+
+      final progressUpdates = <ExportProgress>[];
+      var controllerNotifiesDuringExport = 0;
+      void countNotifies() => controllerNotifiesDuringExport++;
+
+      final res = await tester.runAsync(() async {
+        controller.addListener(countNotifies);
+        try {
+          return await controller.videoExporterService.exportMp4Video(
+            project: customProj,
+            imageCache: controller.imageCache,
+            settings: const VideoExportSettings(
+              resolution: VideoResolutionPreset.p480,
+              fps: 24,
+              parallelWorkers: 4,
+              includeAudio: true,
+              startSeconds: 0.0,
+              endSeconds: 0.5,
+            ),
+            onDetailedProgress: progressUpdates.add,
+          );
+        } finally {
+          controller.removeListener(countNotifies);
+        }
+      });
+
+      expect(res, isNotNull);
+      expect(streamedFrameCount, 12);
+      expect(capturedStartArgs, isNotNull);
+      expect(capturedStartArgs!['includeAudio'], isTrue);
+      final audioClips = capturedStartArgs!['audioClips'] as List<dynamic>;
+      expect(audioClips.length, 2);
+      expect(
+        audioClips.any((c) => (c as Map)['path'] == mp3File.path),
+        isTrue,
+      );
+      expect(res!.audioIncluded, isTrue);
+      expect(res.audioClipsCount, 2);
+      expect(controllerNotifiesDuringExport, 0);
+      expect(progressUpdates, isNotEmpty);
+      expect(progressUpdates.last.activeWorkers, 4);
+    },
+  );
 
   testWidgets('McpMediaHandler render_preview_frame produces MCP ImageContent with valid PNG', (tester) async {
     final tempDir = Directory.systemTemp.createTempSync('paradox_preview_test_');
@@ -304,6 +519,79 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('دليل النشر والربط مع Gemini Task Mode'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Shots UI flow creates, enters, adds nested layer, exits without overflow at 1280x800 and 1024x640', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final tempDir = Directory.systemTemp.createTempSync('paradox_shots_ui_');
+    addTearDown(() {
+      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+    });
+
+    final controller = StudioController(
+      storageService: ProjectStorageService(overrideBaseDirectory: tempDir),
+      autoStartAiServer: false,
+      enableAudioPlayback: false,
+      autoSaveEnabled: false,
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      ParadoxApp(controller: controller, startInEditor: true),
+    );
+    await tester.pump(const Duration(milliseconds: 250));
+
+    final initialMasterLayers = controller.project.layers.length;
+    expect(controller.project.shots, isEmpty);
+
+    // 1. Tap "+ لقطة" button on Master timeline
+    final addShotBtn = find.byKey(const Key('timeline_add_shot_button'));
+    expect(addShotBtn, findsOneWidget);
+    await tester.tap(addShotBtn);
+    await tester.pumpAndSettle();
+
+    expect(controller.project.shots.length, 1);
+    expect(controller.selectedShotId, controller.project.shots.first.id);
+
+    // 2. Tap "دخول اللقطة" button to open its internal timeline
+    final enterShotBtn = find.byKey(const Key('timeline_enter_shot_button'));
+    expect(enterShotBtn, findsOneWidget);
+    await tester.ensureVisible(enterShotBtn);
+    await tester.tap(enterShotBtn);
+    await tester.pumpAndSettle();
+
+    expect(controller.isInsideShot, isTrue);
+    expect(find.byKey(const Key('exit_shot_button')), findsOneWidget);
+
+    // 3. Add a layer while inside the Shot -> goes inside Shot, NOT master
+    final addInside = controller.dispatch('add_layer', {
+      'name': 'عنصر اللقطة',
+      'proceduralPreset': 'floating_crystal',
+    });
+    expect(addInside.ok, isTrue);
+    await tester.pumpAndSettle();
+
+    expect(
+      controller.project.shots.first.layers.any((l) => l.name == 'عنصر اللقطة'),
+      isTrue,
+    );
+    expect(controller.project.layers.length, initialMasterLayers);
+
+    // 4. Verify narrower 1024x640 tablet viewport renders breadcrumb + shot timeline cleanly
+    tester.view.physicalSize = const Size(1024, 640);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    // 5. Tap "المشهد الرئيسي" to exit Shot
+    await tester.tap(find.byKey(const Key('exit_shot_button')));
+    await tester.pumpAndSettle();
+
+    expect(controller.isInsideShot, isFalse);
     expect(tester.takeException(), isNull);
   });
 }

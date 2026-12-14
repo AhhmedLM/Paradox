@@ -36,7 +36,7 @@ class AudioSyncService {
     }
 
     final desiredByClip = <String, EvaluatedAudioClip>{
-      for (final ac in scene.activeAudioClips) ac.clip.id: ac,
+      for (final ac in scene.activeAudioClips) ac.playbackKey: ac,
     };
 
     // Pause clips that are no longer active at this timestamp.

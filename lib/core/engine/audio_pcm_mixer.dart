@@ -2,98 +2,211 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../models/audio_track.dart';
 import '../models/media_asset.dart';
 import '../models/paradox_project.dart';
 import 'sample_assets_generator.dart';
 
-/// Pure-Dart multi-track 16-bit mono PCM audio mixer for MP4 video export.
+class ActiveAudioClipRef {
+  const ActiveAudioClipRef({
+    required this.track,
+    required this.clip,
+    required this.asset,
+    required this.combinedVolume,
+  });
+
+  final AudioTrack track;
+  final AudioClip clip;
+  final MediaAsset asset;
+  final double combinedVolume;
+}
+
+/// Pure-Dart multi-track 16-bit mono/stereo PCM audio mixer and clip collector.
 ///
-/// Mixes all active unmuted/solo audio tracks (procedural WAV presets and
-/// imported WAV files) with accurate clip timing, trim offsets, fade-in/out
-/// envelopes, and soft clipping into a 44100Hz 16-bit signed PCM stream.
+/// Supports 8/16/24/32-bit integer PCM and 32-bit IEEE float WAV files,
+/// procedural WAV presets, accurate clip timing, trim offsets, fade-in/out
+/// envelopes, and soft clipping.
 class AudioPcmMixer {
   const AudioPcmMixer._();
 
   static const int defaultSampleRate = 44100;
 
-  /// Mixes active audio clips in `[startSeconds, endSeconds]` into 16-bit
-  /// little-endian mono PCM bytes. Returns `null` when there is no audible
-  /// audio in the exported range.
-  static Future<Uint8List?> mixProjectAudio({
-    required ParadoxProject project,
+  /// Collects all unmuted/solo-respecting audio clips overlapping `[startSeconds, endSeconds]`
+  /// across both master [ParadoxProject.audioTracks] and visible [ParadoxProject.shots].
+  static List<ActiveAudioClipRef> collectActiveAudioClips(
+    ParadoxProject project, {
     required double startSeconds,
     required double endSeconds,
-    int sampleRate = defaultSampleRate,
-  }) async {
-    final rangeDur = endSeconds - startSeconds;
-    if (rangeDur <= 0.05 || project.audioTracks.isEmpty) return null;
-
+  }) {
+    if (endSeconds <= startSeconds + 0.05 ||
+        (project.audioTracks.isEmpty && project.shots.isEmpty)) {
+      return const [];
+    }
     final hasSolo = project.audioTracks.any((t) => t.solo);
-    final totalFrames = (rangeDur * sampleRate).ceil();
-    if (totalFrames <= 0) return null;
-
-    final mixBuf = Float32List(totalFrames);
-    var anyAudioMixed = false;
+    final result = <ActiveAudioClipRef>[];
 
     for (final track in project.audioTracks) {
       if (track.muted) continue;
       if (hasSolo && !track.solo) continue;
 
       for (final clip in track.clips) {
-        final clipStart = clip.startTime;
-        final clipEnd = clip.endTime;
-        if (clipEnd <= startSeconds || clipStart >= endSeconds) continue;
-
+        if (clip.endTime <= startSeconds || clip.startTime >= endSeconds) {
+          continue;
+        }
         final asset = project.findAsset(clip.assetId);
         if (asset == null) continue;
+        final combinedVol = (clip.volume.clamp(0.0, 2.0) * track.volume).clamp(0.0, 1.5);
+        if (combinedVol <= 0.001) continue;
 
-        final decoded = await _loadAssetPcm(asset, minDuration: clip.duration);
-        if (decoded == null || decoded.samples.isEmpty) continue;
+        result.add(
+          ActiveAudioClipRef(
+            track: track,
+            clip: clip,
+            asset: asset,
+            combinedVolume: combinedVol,
+          ),
+        );
+      }
+    }
 
-        final srcSamples = decoded.samples;
-        final srcRate = decoded.sampleRate;
-        final srcRateRatio = srcRate / sampleRate;
+    // Collect audio clips living inside visible Shots, projected onto master time.
+    for (final shot in project.shots) {
+      if (!shot.visible ||
+          shot.endTime <= startSeconds ||
+          shot.startTime >= endSeconds ||
+          shot.audioTracks.isEmpty) {
+        continue;
+      }
+      final shotHasSolo = shot.audioTracks.any((t) => t.solo);
+      final shotLocalWindowEnd = shot.trimStart + shot.duration;
 
-        final overlapStart = math.max(clipStart, startSeconds);
-        final overlapEnd = math.min(clipEnd, endSeconds);
-        final outStartIdx =
-            ((overlapStart - startSeconds) * sampleRate).floor().clamp(0, totalFrames);
-        final outEndIdx =
-            ((overlapEnd - startSeconds) * sampleRate).ceil().clamp(0, totalFrames);
+      for (final track in shot.audioTracks) {
+        if (track.muted) continue;
+        if (shotHasSolo && !track.solo) continue;
 
-        for (var i = outStartIdx; i < outEndIdx; i++) {
-          final timelineSec = startSeconds + i / sampleRate;
-          final clipLocalSec = timelineSec - clipStart;
-          final sourceSec = clip.trimStart + clipLocalSec;
-          final srcPos = sourceSec * srcRate;
-          final srcIdx0 = srcPos.floor();
-          if (srcIdx0 < 0 || srcIdx0 >= srcSamples.length) continue;
+        for (final clip in track.clips) {
+          final localStart = math.max(clip.startTime, shot.trimStart);
+          final localEnd = math.min(clip.endTime, shotLocalWindowEnd);
+          if (localEnd <= localStart + 0.01) continue;
 
-          // Linear interpolation resampling for smooth pitch & timing
-          final frac = srcPos - srcIdx0;
-          final s0 = srcSamples[srcIdx0];
-          final s1 = (srcIdx0 + 1 < srcSamples.length)
-              ? srcSamples[srcIdx0 + 1]
-              : s0;
-          final sample = s0 + (s1 - s0) * frac;
+          final masterStart = shot.startTime + (localStart - shot.trimStart);
+          final masterDur = localEnd - localStart;
+          if (masterStart + masterDur <= startSeconds ||
+              masterStart >= endSeconds) {
+            continue;
+          }
 
-          final gain = (clip.gainAt(timelineSec) * track.volume).clamp(0.0, 1.5);
-          mixBuf[i] += sample * gain;
-          anyAudioMixed = true;
+          final asset = project.findAsset(clip.assetId);
+          if (asset == null) continue;
+          final combinedVol =
+              (clip.volume.clamp(0.0, 2.0) * track.volume).clamp(0.0, 1.5);
+          if (combinedVol <= 0.001) continue;
+
+          final effectiveTrimStart =
+              clip.trimStart + (localStart - clip.startTime);
+          result.add(
+            ActiveAudioClipRef(
+              track: track,
+              clip: clip.copyWith(
+                id: '${shot.id}__${clip.id}',
+                startTime: masterStart,
+                duration: masterDur,
+                trimStart: math.max(0.0, effectiveTrimStart),
+              ),
+              asset: asset,
+              combinedVolume: combinedVol,
+            ),
+          );
         }
-        // Keep ratio referenced cleanly
-        assert(srcRateRatio > 0);
+      }
+    }
+    return result;
+  }
+
+  /// Mixes active WAV/procedural audio clips in `[startSeconds, endSeconds]`
+  /// into 16-bit little-endian PCM bytes (`channels` = 1 mono or 2 stereo).
+  /// Returns `null` when there is no decodable WAV/procedural audio in range.
+  static Future<Uint8List?> mixProjectAudio({
+    required ParadoxProject project,
+    required double startSeconds,
+    required double endSeconds,
+    int sampleRate = defaultSampleRate,
+    int channels = 1,
+  }) async {
+    final rangeDur = endSeconds - startSeconds;
+    if (rangeDur <= 0.05 ||
+        (project.audioTracks.isEmpty && project.shots.isEmpty)) {
+      return null;
+    }
+
+    final outChannels = channels.clamp(1, 2);
+    final activeClips = collectActiveAudioClips(
+      project,
+      startSeconds: startSeconds,
+      endSeconds: endSeconds,
+    );
+    if (activeClips.isEmpty) return null;
+
+    final totalFrames = (rangeDur * sampleRate).ceil();
+    if (totalFrames <= 0) return null;
+
+    final mixBuf = Float32List(totalFrames * outChannels);
+    var anyAudioMixed = false;
+
+    for (final item in activeClips) {
+      final clip = item.clip;
+      final track = item.track;
+      final decoded = await _loadAssetPcm(item.asset, minDuration: clip.duration);
+      if (decoded == null || decoded.left.isEmpty) continue;
+
+      final srcL = decoded.left;
+      final srcR = decoded.right;
+      final srcRate = decoded.sampleRate;
+
+      final overlapStart = math.max(clip.startTime, startSeconds);
+      final overlapEnd = math.min(clip.endTime, endSeconds);
+      final outStartIdx = ((overlapStart - startSeconds) * sampleRate)
+          .floor()
+          .clamp(0, totalFrames);
+      final outEndIdx = ((overlapEnd - startSeconds) * sampleRate)
+          .ceil()
+          .clamp(0, totalFrames);
+
+      for (var i = outStartIdx; i < outEndIdx; i++) {
+        final timelineSec = startSeconds + i / sampleRate;
+        final clipLocalSec = timelineSec - clip.startTime;
+        final sourceSec = clip.trimStart + clipLocalSec;
+        final srcPos = sourceSec * srcRate;
+        final srcIdx0 = srcPos.floor();
+        if (srcIdx0 < 0 || srcIdx0 >= srcL.length) continue;
+
+        final frac = srcPos - srcIdx0;
+        final l0 = srcL[srcIdx0];
+        final l1 = (srcIdx0 + 1 < srcL.length) ? srcL[srcIdx0 + 1] : l0;
+        final sampleL = l0 + (l1 - l0) * frac;
+
+        final r0 = srcR[srcIdx0];
+        final r1 = (srcIdx0 + 1 < srcR.length) ? srcR[srcIdx0 + 1] : r0;
+        final sampleR = r0 + (r1 - r0) * frac;
+
+        final gain = (clip.gainAt(timelineSec) * track.volume).clamp(0.0, 1.5);
+        if (outChannels == 2) {
+          mixBuf[i * 2] += sampleL * gain;
+          mixBuf[i * 2 + 1] += sampleR * gain;
+        } else {
+          mixBuf[i] += ((sampleL + sampleR) * 0.5) * gain;
+        }
+        anyAudioMixed = true;
       }
     }
 
     if (!anyAudioMixed) return null;
 
-    // Convert float mix to 16-bit signed PCM with gentle soft limiting
-    final outBytes = ByteData(totalFrames * 2);
-    for (var i = 0; i < totalFrames; i++) {
+    final totalSamples = totalFrames * outChannels;
+    final outBytes = ByteData(totalSamples * 2);
+    for (var i = 0; i < totalSamples; i++) {
       var v = mixBuf[i];
       if (v > 1.0 || v < -1.0) {
-        // Soft limiter tanh approximation to prevent harsh digital clipping
         v = v / (1.0 + v.abs() * 0.25);
       }
       final pcm = (v.clamp(-1.0, 1.0) * 32767.0).round();
@@ -102,7 +215,8 @@ class AudioPcmMixer {
     return outBytes.buffer.asUint8List();
   }
 
-  static Future<({Float32List samples, int sampleRate})?> _loadAssetPcm(
+  static Future<({Float32List left, Float32List right, int sampleRate})?>
+      _loadAssetPcm(
     MediaAsset asset, {
     required double minDuration,
   }) async {
@@ -121,12 +235,13 @@ class AudioPcmMixer {
       );
     }
     if (wavBytes == null || wavBytes.length < 44) return null;
-    return _decodeWavToFloatMono(wavBytes);
+    return decodeWavToFloatStereo(wavBytes);
   }
 
-  static ({Float32List samples, int sampleRate})? _decodeWavToFloatMono(
-    Uint8List bytes,
-  ) {
+  /// Decodes uncompressed PCM (8/16/24/32-bit int) or 32-bit IEEE float WAV
+  /// bytes into normalized left/right float channels.
+  static ({Float32List left, Float32List right, int sampleRate})?
+      decodeWavToFloatStereo(Uint8List bytes) {
     if (bytes.length < 44) return null;
     if (bytes[0] != 0x52 ||
         bytes[1] != 0x49 ||
@@ -140,6 +255,7 @@ class AudioPcmMixer {
     }
 
     final bd = ByteData.sublistView(bytes);
+    int audioFormat = 1;
     int channels = 1;
     int sampleRate = 22050;
     int bitsPerSample = 16;
@@ -152,42 +268,84 @@ class AudioPcmMixer {
       final chunkSize = bd.getUint32(offset + 4, Endian.little);
       final dataStart = offset + 8;
       if (chunkId == 'fmt ' && dataStart + 16 <= bytes.length) {
+        audioFormat = bd.getUint16(dataStart, Endian.little);
         channels = bd.getUint16(dataStart + 2, Endian.little);
         sampleRate = bd.getUint32(dataStart + 4, Endian.little);
         bitsPerSample = bd.getUint16(dataStart + 14, Endian.little);
+        if (audioFormat == 0xFFFE &&
+            chunkSize >= 40 &&
+            dataStart + 26 <= bytes.length) {
+          audioFormat = bd.getUint16(dataStart + 24, Endian.little);
+        }
       } else if (chunkId == 'data') {
         dataOffset = dataStart;
         dataLength = math.min(chunkSize, bytes.length - dataStart);
         break;
       }
-      offset = dataStart + chunkSize + (chunkSize.isOdd ? 1 : 0);
+      final next = dataStart + chunkSize + (chunkSize.isOdd ? 1 : 0);
+      if (next <= offset) break;
+      offset = next;
     }
 
-    if (dataOffset == null || dataLength <= 0 || channels <= 0 || sampleRate <= 0) {
+    if (dataOffset == null ||
+        dataLength <= 0 ||
+        channels <= 0 ||
+        sampleRate <= 0) {
       return null;
     }
 
-    final bytesPerSample = (bitsPerSample ~/ 8).clamp(1, 4);
+    final isIntPcm = audioFormat == 1 &&
+        (bitsPerSample == 8 ||
+            bitsPerSample == 16 ||
+            bitsPerSample == 24 ||
+            bitsPerSample == 32);
+    final isFloatPcm = audioFormat == 3 && bitsPerSample == 32;
+    if (!isIntPcm && !isFloatPcm) {
+      return null;
+    }
+
+    final bytesPerSample = bitsPerSample ~/ 8;
     final frameBytes = bytesPerSample * channels;
     final frameCount = dataLength ~/ frameBytes;
     if (frameCount <= 0) return null;
 
-    final mono = Float32List(frameCount);
-    for (var f = 0; f < frameCount; f++) {
-      var sum = 0.0;
-      for (var ch = 0; ch < channels; ch++) {
-        final pos = dataOffset + f * frameBytes + ch * bytesPerSample;
-        if (pos + bytesPerSample > bytes.length) break;
-        if (bitsPerSample == 16) {
-          sum += bd.getInt16(pos, Endian.little) / 32768.0;
-        } else if (bitsPerSample == 8) {
-          sum += (bytes[pos] - 128) / 128.0;
-        } else if (bitsPerSample == 32) {
-          sum += bd.getInt32(pos, Endian.little) / 2147483648.0;
-        }
+    final left = Float32List(frameCount);
+    final right = Float32List(frameCount);
+
+    double readSample(int pos) {
+      if (pos + bytesPerSample > bytes.length) return 0.0;
+      if (isFloatPcm) {
+        final v = bd.getFloat32(pos, Endian.little);
+        return v.isFinite ? v : 0.0;
       }
-      mono[f] = sum / channels;
+      if (bitsPerSample == 16) {
+        return bd.getInt16(pos, Endian.little) / 32768.0;
+      }
+      if (bitsPerSample == 8) {
+        return (bytes[pos] - 128) / 128.0;
+      }
+      if (bitsPerSample == 24) {
+        final b0 = bytes[pos];
+        final b1 = bytes[pos + 1];
+        final b2 = bytes[pos + 2];
+        var raw = (b2 << 16) | (b1 << 8) | b0;
+        if ((raw & 0x800000) != 0) raw -= 0x1000000;
+        return raw / 8388608.0;
+      }
+      if (bitsPerSample == 32) {
+        return bd.getInt32(pos, Endian.little) / 2147483648.0;
+      }
+      return 0.0;
     }
-    return (samples: mono, sampleRate: sampleRate);
+
+    for (var f = 0; f < frameCount; f++) {
+      final base = dataOffset + f * frameBytes;
+      final l = readSample(base);
+      final r = channels >= 2 ? readSample(base + bytesPerSample) : l;
+      left[f] = l;
+      right[f] = r;
+    }
+
+    return (left: left, right: right, sampleRate: sampleRate);
   }
 }

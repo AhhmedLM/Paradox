@@ -10,13 +10,19 @@ import '../models/keyframe.dart';
 import '../models/layer_node.dart';
 import '../models/media_asset.dart';
 import '../models/paradox_project.dart';
+import '../models/shot_clip.dart';
 import 'command_result.dart';
 
 typedef PlayheadCallback = void Function({double? time, bool? playing});
 typedef SelectionCallback = void Function({
   String? layerId,
   String? trackId,
+  String? shotId,
   bool? selectCamera,
+});
+typedef ShotNavigationCallback = void Function({
+  String? enterShotId,
+  bool exitToMaster,
 });
 
 /// Unified deterministic Command Engine for Paradox.
@@ -30,9 +36,37 @@ class CommandEngine {
     this.onProjectChanged,
     this.onPlayheadCommand,
     this.onSelectionCommand,
+    this.onShotNavigationCommand,
     this.onLogAdded,
     this.maxHistory = 80,
   }) : _project = initialProject;
+
+  static const Set<String> _shotScopedCommands = {
+    'add_layer',
+    'update_layer',
+    'delete_layer',
+    'duplicate_layer',
+    'reorder_layer',
+    'move_layer_span',
+    'set_layer_parent',
+    'set_keyframe',
+    'delete_keyframe',
+    'set_keyframe_easing',
+    'set_motion_path',
+    'update_motion_path_node',
+    'clear_motion_path',
+    'update_camera',
+    'set_camera_keyframe',
+    'delete_camera_keyframe',
+    'add_audio_track',
+    'update_audio_track',
+    'delete_audio_track',
+    'add_audio_clip',
+    'update_audio_clip',
+    'delete_audio_clip',
+    'apply_parallax_preset',
+    'generate_smooth_orbit_path',
+  };
 
   ParadoxProject _project;
   final int maxHistory;
@@ -40,6 +74,7 @@ class CommandEngine {
       onProjectChanged;
   final PlayheadCallback? onPlayheadCommand;
   final SelectionCallback? onSelectionCommand;
+  final ShotNavigationCallback? onShotNavigationCommand;
   final void Function(CommandLogEntry entry)? onLogAdded;
 
   final List<ParadoxProject> _undoStack = [];
@@ -48,6 +83,7 @@ class CommandEngine {
 
   int _stateVersion = 1;
   int _idCounter = 100;
+  String? activeShotId;
 
   ParadoxProject get project => _project;
   int get stateVersion => _stateVersion;
@@ -101,8 +137,24 @@ class CommandEngine {
         _pushUndo(snapshotBefore);
       }
       _project = outcome.nextProject!;
+      if (type == 'load_project' || type == 'reset_demo_project') {
+        activeShotId = null;
+      } else if (activeShotId != null && _project.findShot(activeShotId!) == null) {
+        activeShotId = null;
+      }
       _stateVersion++;
       onProjectChanged?.call(_project, _stateVersion);
+    }
+
+    if (outcome.enterShotId != null) {
+      activeShotId = outcome.enterShotId;
+      onShotNavigationCommand?.call(
+        enterShotId: outcome.enterShotId,
+        exitToMaster: false,
+      );
+    } else if (outcome.exitToMaster) {
+      activeShotId = null;
+      onShotNavigationCommand?.call(enterShotId: null, exitToMaster: true);
     }
 
     _recordLog(
@@ -138,11 +190,14 @@ class CommandEngine {
     final snapshotBefore = _project;
     var working = _project;
     var anyMutated = false;
+    var batchActiveShotId = activeShotId;
+    String? finalEnterShotId;
+    var finalExitToMaster = false;
     final subResults = <Map<String, dynamic>>[];
 
     for (var i = 0; i < rawCommands.length; i++) {
       final item = rawCommands[i];
-      if (item is! Map<String, dynamic>) {
+      if (item is! Map) {
         return CommandResult.failure(
           commandType: 'batch',
           stateVersion: _stateVersion,
@@ -151,9 +206,20 @@ class CommandEngine {
         );
       }
       final subType = (item['type'] ?? item['command'] ?? '').toString();
-      final subParams =
-          (item['params'] as Map<String, dynamic>?) ?? const <String, dynamic>{};
-      final out = _applySingle(subType, subParams, working);
+      final rawSubParams = item['params'];
+      final subParams = rawSubParams is Map<String, dynamic>
+          ? rawSubParams
+          : (rawSubParams is Map
+              ? Map<String, dynamic>.from(rawSubParams)
+              : const <String, dynamic>{});
+      final out = _applySingle(
+        subType,
+        subParams,
+        working,
+        overrideShotId: subParams.containsKey('shotId')
+            ? null
+            : (batchActiveShotId ?? ''),
+      );
       if (!out.ok) {
         _recordLog(
           source: source,
@@ -169,9 +235,21 @@ class CommandEngine {
           message: 'فشل تنفيذ الأمر رقم ${i + 1} ($subType): ${out.message}',
         );
       }
+      if (out.enterShotId != null) {
+        batchActiveShotId = out.enterShotId;
+        finalEnterShotId = out.enterShotId;
+        finalExitToMaster = false;
+      } else if (out.exitToMaster) {
+        batchActiveShotId = null;
+        finalEnterShotId = null;
+        finalExitToMaster = true;
+      }
       if (out.mutated && out.nextProject != null) {
         working = out.nextProject!;
         anyMutated = true;
+        if (batchActiveShotId != null && working.findShot(batchActiveShotId) == null) {
+          batchActiveShotId = null;
+        }
       }
       subResults.add({'command': subType, 'message': out.message, 'data': out.data});
     }
@@ -179,8 +257,22 @@ class CommandEngine {
     if (anyMutated) {
       _pushUndo(snapshotBefore);
       _project = working;
+      if (activeShotId != null && _project.findShot(activeShotId!) == null) {
+        activeShotId = null;
+      }
       _stateVersion++;
       onProjectChanged?.call(_project, _stateVersion);
+    }
+
+    if (finalExitToMaster) {
+      activeShotId = null;
+      onShotNavigationCommand?.call(enterShotId: null, exitToMaster: true);
+    } else if (finalEnterShotId != null) {
+      activeShotId = finalEnterShotId;
+      onShotNavigationCommand?.call(
+        enterShotId: finalEnterShotId,
+        exitToMaster: false,
+      );
     }
 
     final label = (params['label'] as String?) ?? 'تنفيذ ${rawCommands.length} أوامر';
@@ -211,6 +303,9 @@ class CommandEngine {
     }
     _redoStack.add(_project);
     _project = _undoStack.removeLast();
+    if (activeShotId != null && _project.findShot(activeShotId!) == null) {
+      activeShotId = null;
+    }
     _stateVersion++;
     onProjectChanged?.call(_project, _stateVersion);
     _recordLog(source: source, type: 'undo', ok: true, summary: 'تراجع عن آخر تعديل');
@@ -232,6 +327,9 @@ class CommandEngine {
     }
     _undoStack.add(_project);
     _project = _redoStack.removeLast();
+    if (activeShotId != null && _project.findShot(activeShotId!) == null) {
+      activeShotId = null;
+    }
     _stateVersion++;
     onProjectChanged?.call(_project, _stateVersion);
     _recordLog(source: source, type: 'redo', ok: true, summary: 'إعادة الإجراء');
@@ -248,6 +346,15 @@ class CommandEngine {
       _undoStack.removeAt(0);
     }
     _redoStack.clear();
+  }
+
+  /// Captures a single undo checkpoint before a continuous gesture (canvas
+  /// drag, timeline trim, numeric scrub) that applies `recordUndo: false` edits.
+  void pushUndoSnapshot() {
+    if (_undoStack.isNotEmpty && identical(_undoStack.last, _project)) {
+      return;
+    }
+    _pushUndo(_project);
   }
 
   void _recordLog({
@@ -275,19 +382,72 @@ class CommandEngine {
   _ApplyOutcome _applySingle(
     String type,
     Map<String, dynamic> p,
-    ParadoxProject current,
-  ) {
+    ParadoxProject current, {
+    String? overrideShotId,
+  }) {
+    final String? targetShotId;
+    if (overrideShotId != null) {
+      targetShotId = overrideShotId.isEmpty ? null : overrideShotId;
+    } else if (p.containsKey('shotId')) {
+      final rawShot = p['shotId'] as String?;
+      targetShotId = (rawShot != null && rawShot.isNotEmpty) ? rawShot : null;
+    } else {
+      targetShotId = activeShotId;
+    }
+
+    if (_shotScopedCommands.contains(type) && targetShotId != null) {
+      final shot = current.findShot(targetShotId);
+      if (shot == null) {
+        return _ApplyOutcome.error(
+          'shot_not_found',
+          'اللقطة غير موجودة: $targetShotId',
+        );
+      }
+      final subOut = _applySingle(
+        type,
+        p,
+        shot.toSubProject(current),
+        overrideShotId: '',
+      );
+      if (!subOut.ok || !subOut.mutated || subOut.nextProject == null) {
+        return subOut;
+      }
+      final updatedSub = subOut.nextProject!;
+      final updatedShot = shot.copyWith(
+        layers: updatedSub.layers,
+        audioTracks: updatedSub.audioTracks,
+        camera: updatedSub.camera,
+      );
+      final nextProj = _replaceShot(current, updatedShot).copyWith(
+        assets: updatedSub.assets,
+      );
+      return _ApplyOutcome.mutated(
+        nextProj,
+        subOut.message,
+        data: {...subOut.data, 'shotId': shot.id},
+      );
+    }
+
     switch (type) {
       case 'get_project_state':
         final includeBytes = (p['includeEmbeddedBytes'] as bool?) ?? false;
         final evalTime = (p['evaluateAt'] as num?)?.toDouble();
+        final evalShotId = (p['shotId'] as String?);
         final data = <String, dynamic>{
+          'activeShotId': activeShotId,
           'project': current.toJson(includeEmbeddedBytes: includeBytes),
         };
         if (evalTime != null) {
-          final scene = SceneEvaluator.evaluate(current, evalTime);
+          final targetEvalProject =
+              (evalShotId != null && evalShotId.isNotEmpty)
+                  ? (current.findShot(evalShotId)?.toSubProject(current) ??
+                      current)
+                  : current;
+          final scene = SceneEvaluator.evaluate(targetEvalProject, evalTime);
           data['evaluated'] = {
             'time': scene.time,
+            if (evalShotId != null && evalShotId.isNotEmpty)
+              'shotId': evalShotId,
             'camera': {
               'x': scene.camera.x,
               'y': scene.camera.y,
@@ -298,6 +458,16 @@ class CommandEngine {
               'rotY': scene.camera.rotYDeg,
               'rotZ': scene.camera.rotZDeg,
             },
+            if (scene.activeShots.isNotEmpty)
+              'activeShots': [
+                for (final es in scene.activeShots)
+                  {
+                    'shotId': es.shot.id,
+                    'name': es.shot.name,
+                    'localTime': es.localTime,
+                    'visibleLayerCount': es.scene.layersBackToFront.length,
+                  },
+              ],
             'visibleLayersBackToFront': [
               for (final el in scene.layersBackToFront)
                 {
@@ -314,6 +484,7 @@ class CommandEngine {
                 {
                   'trackId': ac.track.id,
                   'clipId': ac.clip.id,
+                  if (ac.sourceShotId != null) 'shotId': ac.sourceShotId,
                   'gain': ac.effectiveGain,
                   'localTime': ac.clipLocalTime,
                 },
@@ -1283,6 +1454,320 @@ class CommandEngine {
           },
         );
 
+      case 'add_shot':
+        final shotId = (p['id'] as String?) ?? _nextId('shot');
+        if (current.findShot(shotId) != null) {
+          return _ApplyOutcome.error('duplicate_id', 'معرف اللقطة $shotId مستخدم بالفعل.');
+        }
+        final name = (p['name'] as String?)?.trim().isNotEmpty == true
+            ? (p['name'] as String).trim()
+            : 'لقطة ${current.shots.length + 1}';
+        final defaultStart = current.shots.isEmpty
+            ? 0.0
+            : current.shots.map((s) => s.endTime).reduce(math.max);
+        final startTime = math.max(
+          0.0,
+          (p['startTime'] as num?)?.toDouble() ?? defaultStart,
+        );
+        final duration = math.max(
+          0.25,
+          (p['duration'] as num?)?.toDouble() ?? 4.0,
+        );
+        final trimStart = math.max(
+          0.0,
+          (p['trimStart'] as num?)?.toDouble() ?? 0.0,
+        );
+        final accentColor = (p['accentColor'] as num?)?.toInt() ??
+            ShotClip.paletteColors[
+                current.shots.length % ShotClip.paletteColors.length];
+        final bgColor = (p['backgroundColor'] as num?)?.toInt();
+
+        var nextAssets = current.assets;
+        final starterLayers = <ImageLayer>[];
+        if ((p['withStarterLayer'] as bool?) == true) {
+          var starterAssetId = nextAssets
+              .where((a) => a.type == MediaAssetType.image)
+              .map((a) => a.id)
+              .firstOrNull;
+          if (starterAssetId == null) {
+            final newAssetId = _nextId('asset');
+            nextAssets = [
+              ...nextAssets,
+              const MediaAsset(
+                id: 'starter_crystal_shot',
+                name: 'بلورة طاقة',
+                type: MediaAssetType.image,
+                proceduralPreset: 'floating_crystal',
+                width: 280,
+                height: 280,
+              ).copyWith(id: newAssetId),
+            ];
+            starterAssetId = newAssetId;
+          }
+          starterLayers.add(
+            ImageLayer(
+              id: _nextId('layer'),
+              name: '$name - عنصر',
+              assetId: starterAssetId,
+              width: 260,
+              height: 260,
+              startTime: 0.0,
+              endTime: duration,
+              accentColorValue: accentColor,
+            ),
+          );
+        }
+
+        final shot = ShotClip(
+          id: shotId,
+          name: name,
+          startTime: startTime,
+          duration: duration,
+          trimStart: trimStart,
+          accentColorValue: accentColor,
+          backgroundColorValue: bgColor,
+          layers: starterLayers,
+        );
+        return _ApplyOutcome.mutated(
+          current.copyWith(
+            assets: nextAssets,
+            shots: [...current.shots, shot],
+          ),
+          'تمت إضافة اللقطة «${shot.name}».',
+          data: {'shotId': shot.id},
+        );
+
+      case 'update_shot':
+        final shotId = p['shotId'] as String?;
+        final target = shotId == null ? null : current.findShot(shotId);
+        if (target == null) {
+          return _ApplyOutcome.error('shot_not_found', 'اللقطة غير موجودة.');
+        }
+        final fitToContent = (p['fitDurationToContent'] as bool?) ?? false;
+        final rawStart = (p['startTime'] as num?)?.toDouble();
+        final rawDur = fitToContent
+            ? math.max(0.5, target.internalDuration)
+            : (p['duration'] as num?)?.toDouble();
+        final rawTrim = (p['trimStart'] as num?)?.toDouble();
+        final clearBg = (p['clearBackground'] as bool?) ?? false;
+        final updated = target.copyWith(
+          name: p['name'] as String?,
+          startTime: rawStart != null ? math.max(0.0, rawStart) : null,
+          duration: rawDur != null ? math.max(0.25, rawDur) : null,
+          trimStart: rawTrim != null ? math.max(0.0, rawTrim) : null,
+          visible: p['visible'] as bool?,
+          locked: p['locked'] as bool?,
+          accentColorValue: (p['accentColor'] as num?)?.toInt(),
+          backgroundColorValue: (p['backgroundColor'] as num?)?.toInt(),
+          clearBackgroundColor: clearBg,
+        );
+        return _ApplyOutcome.mutated(
+          _replaceShot(current, updated),
+          'تم تحديث اللقطة «${updated.name}».',
+          data: {'shotId': updated.id},
+        );
+
+      case 'delete_shot':
+        final shotId = p['shotId'] as String?;
+        final target = shotId == null ? null : current.findShot(shotId);
+        if (target == null) {
+          return _ApplyOutcome.error('shot_not_found', 'اللقطة غير موجودة.');
+        }
+        return _ApplyOutcome.mutated(
+          current.copyWith(
+            shots: current.shots.where((s) => s.id != shotId).toList(),
+          ),
+          'تم حذف اللقطة «${target.name}».',
+        );
+
+      case 'duplicate_shot':
+        final shotId = p['shotId'] as String?;
+        final target = shotId == null ? null : current.findShot(shotId);
+        if (target == null) {
+          return _ApplyOutcome.error('shot_not_found', 'اللقطة غير موجودة.');
+        }
+        final nextStart = math.max(
+          0.0,
+          (p['startTime'] as num?)?.toDouble() ?? target.endTime,
+        );
+        final nextName =
+            (p['name'] as String?) ?? '${target.name} (نسخة)';
+        final cloned = _cloneShotWithFreshIds(
+          target,
+          id: _nextId('shot'),
+          name: nextName,
+          startTime: nextStart,
+        );
+        return _ApplyOutcome.mutated(
+          current.copyWith(shots: [...current.shots, cloned]),
+          'تم نسخ اللقطة «${target.name}».',
+          data: {'shotId': cloned.id},
+        );
+
+      case 'reorder_shot':
+        final shotId = p['shotId'] as String?;
+        final newIndex = (p['newIndex'] as num?)?.toInt();
+        if (shotId == null || newIndex == null) {
+          return _ApplyOutcome.error('invalid_reorder', 'حدد shotId و newIndex.');
+        }
+        final list = List<ShotClip>.from(current.shots);
+        final oldIndex = list.indexWhere((s) => s.id == shotId);
+        if (oldIndex < 0) {
+          return _ApplyOutcome.error('shot_not_found', 'اللقطة غير موجودة.');
+        }
+        final item = list.removeAt(oldIndex);
+        list.insert(newIndex.clamp(0, list.length), item);
+        if ((p['autoChainTimes'] as bool?) == true) {
+          var cursor = 0.0;
+          for (var i = 0; i < list.length; i++) {
+            list[i] = list[i].copyWith(startTime: cursor);
+            cursor += list[i].duration;
+          }
+        }
+        return _ApplyOutcome.mutated(
+          current.copyWith(shots: list),
+          'تمت إعادة ترتيب اللقطة «${item.name}».',
+        );
+
+      case 'pack_layers_into_shot':
+        final rawIds = (p['layerIds'] as List<dynamic>?)
+            ?.map((e) => e.toString())
+            .toSet();
+        final packAll = rawIds == null || rawIds.isEmpty;
+        final packed = packAll
+            ? List<ImageLayer>.from(current.layers)
+            : current.layers.where((l) => rawIds.contains(l.id)).toList();
+        if (packed.isEmpty) {
+          return _ApplyOutcome.error(
+            'no_layers_to_pack',
+            'لا توجد طبقات في المشهد الرئيسي لتحويلها إلى لقطة.',
+          );
+        }
+        final packedIds = {for (final l in packed) l.id};
+        var minStart = double.infinity;
+        var maxEnd = 0.0;
+        for (final l in packed) {
+          if (l.startTime < minStart) minStart = l.startTime;
+          if (l.endTime > maxEnd) maxEnd = l.endTime;
+        }
+        if (!minStart.isFinite) minStart = 0.0;
+        if (maxEnd <= minStart + 0.1) {
+          maxEnd = math.max(minStart + 4.0, current.effectiveDuration);
+        }
+        final shotStart = math.max(
+          0.0,
+          (p['startTime'] as num?)?.toDouble() ?? minStart,
+        );
+        final shotDur = math.max(0.5, maxEnd - minStart);
+        final includeCamera = (p['includeCamera'] as bool?) ?? packAll;
+
+        final shiftedLayers = [
+          for (final l in packed)
+            _shiftLayerTime(
+              l.parentId != null && !packedIds.contains(l.parentId)
+                  ? l.copyWith(parentId: null)
+                  : l,
+              -minStart,
+            ),
+        ];
+        final packedCam = includeCamera
+            ? _shiftCameraTime(current.camera, -minStart)
+            : const Camera25D();
+        final shotName = (p['name'] as String?)?.trim().isNotEmpty == true
+            ? (p['name'] as String).trim()
+            : 'لقطة ${current.shots.length + 1}';
+        final newShot = ShotClip(
+          id: _nextId('shot'),
+          name: shotName,
+          startTime: shotStart,
+          duration: shotDur,
+          accentColorValue: ShotClip.paletteColors[
+              current.shots.length % ShotClip.paletteColors.length],
+          camera: packedCam,
+          layers: shiftedLayers,
+        );
+
+        final remainingLayers = current.layers
+            .where((l) => !packedIds.contains(l.id))
+            .map(
+              (l) => l.parentId != null && packedIds.contains(l.parentId)
+                  ? l.copyWith(parentId: null)
+                  : l,
+            )
+            .toList();
+
+        return _ApplyOutcome.mutated(
+          current.copyWith(
+            layers: remainingLayers,
+            camera: includeCamera ? const Camera25D() : null,
+            shots: [...current.shots, newShot],
+          ),
+          'تم تجميع ${shiftedLayers.length} طبقات في «${newShot.name}».',
+          data: {
+            'shotId': newShot.id,
+            'packedLayerCount': shiftedLayers.length,
+          },
+        );
+
+      case 'split_shot':
+        final shotId = p['shotId'] as String?;
+        final target = shotId == null ? null : current.findShot(shotId);
+        final splitTime = (p['time'] as num?)?.toDouble();
+        if (target == null) {
+          return _ApplyOutcome.error('shot_not_found', 'اللقطة غير موجودة.');
+        }
+        if (splitTime == null ||
+            splitTime < target.startTime + 0.25 ||
+            splitTime > target.endTime - 0.25) {
+          return _ApplyOutcome.error(
+            'invalid_split_time',
+            'ضع المؤشر داخل اللقطة (بعيداً عن الطرفين بـ 0.25ث على الأقل) لتقسيمها.',
+          );
+        }
+        final leftDur = splitTime - target.startTime;
+        final rightDur = target.endTime - splitTime;
+        final left = target.copyWith(duration: leftDur);
+        final right = _cloneShotWithFreshIds(
+          target,
+          id: _nextId('shot'),
+          name: '${target.name} (2)',
+          startTime: splitTime,
+          duration: rightDur,
+          trimStart: target.trimStart + leftDur,
+        );
+        final nextShots = <ShotClip>[];
+        for (final s in current.shots) {
+          if (s.id == target.id) {
+            nextShots.add(left);
+            nextShots.add(right);
+          } else {
+            nextShots.add(s);
+          }
+        }
+        return _ApplyOutcome.mutated(
+          current.copyWith(shots: nextShots),
+          'تم تقسيم اللقطة «${target.name}» إلى لقطتين.',
+          data: {'leftShotId': left.id, 'rightShotId': right.id},
+        );
+
+      case 'enter_shot':
+        final shotId = p['shotId'] as String?;
+        final target = shotId == null ? null : current.findShot(shotId);
+        if (target == null) {
+          return _ApplyOutcome.error('shot_not_found', 'اللقطة غير موجودة.');
+        }
+        return _ApplyOutcome.readOnly(
+          'تم فتح التايم لاين الداخلي لـ «${target.name}».',
+          data: {'shotId': target.id},
+          enterShotId: target.id,
+        );
+
+      case 'exit_shot':
+        return _ApplyOutcome.readOnly(
+          'تمت العودة إلى المشهد الرئيسي.',
+          exitToMaster: true,
+        );
+
       case 'set_playhead':
         onPlayheadCommand?.call(
           time: (p['time'] as num?)?.toDouble(),
@@ -1294,6 +1779,7 @@ class CommandEngine {
         onSelectionCommand?.call(
           layerId: p['layerId'] as String?,
           trackId: p['trackId'] as String?,
+          shotId: p['shotId'] as String?,
           selectCamera: p['selectCamera'] as bool?,
         );
         return _ApplyOutcome.readOnly('تم تحديث التحديد.');
@@ -1322,6 +1808,87 @@ class CommandEngine {
     );
   }
 
+  ParadoxProject _replaceShot(ParadoxProject project, ShotClip updated) {
+    return project.copyWith(
+      shots: [
+        for (final s in project.shots) s.id == updated.id ? updated : s,
+      ],
+    );
+  }
+
+  ShotClip _cloneShotWithFreshIds(
+    ShotClip source, {
+    required String id,
+    required String name,
+    double? startTime,
+    double? duration,
+    double? trimStart,
+  }) {
+    final layerIdMap = <String, String>{
+      for (final l in source.layers) l.id: _nextId('layer'),
+    };
+    final clonedLayers = [
+      for (final l in source.layers)
+        l.copyWith(
+          id: layerIdMap[l.id]!,
+          parentId: l.parentId != null ? layerIdMap[l.parentId!] : null,
+        ),
+    ];
+    final clonedAudio = [
+      for (final t in source.audioTracks)
+        t.copyWith(
+          id: _nextId('audio_track'),
+          clips: [
+            for (final c in t.clips) c.copyWith(id: _nextId('clip')),
+          ],
+        ),
+    ];
+    return source.copyWith(
+      id: id,
+      name: name,
+      startTime: startTime,
+      duration: duration,
+      trimStart: trimStart,
+      layers: clonedLayers,
+      audioTracks: clonedAudio,
+    );
+  }
+
+  ImageLayer _shiftLayerTime(ImageLayer layer, double delta) {
+    if (delta.abs() < 1e-6) return layer;
+    final shiftedStart = math.max(0.0, layer.startTime + delta);
+    final shiftedEnd = math.max(shiftedStart + 0.25, layer.endTime + delta);
+    final nextTracks = <AnimProperty, List<ScalarKeyframe>>{
+      for (final entry in layer.tracks.entries)
+        entry.key: [
+          for (final kf in entry.value)
+            kf.copyWith(time: math.max(0.0, kf.time + delta)),
+        ],
+    };
+    final nextPath = [
+      for (final n in layer.motionPath)
+        n.copyWith(time: math.max(0.0, n.time + delta)),
+    ];
+    return layer.copyWith(
+      startTime: shiftedStart,
+      endTime: shiftedEnd,
+      tracks: nextTracks,
+      motionPath: nextPath,
+    );
+  }
+
+  Camera25D _shiftCameraTime(Camera25D camera, double delta) {
+    if (delta.abs() < 1e-6 || camera.tracks.isEmpty) return camera;
+    final nextTracks = <CameraProperty, List<ScalarKeyframe>>{
+      for (final entry in camera.tracks.entries)
+        entry.key: [
+          for (final kf in entry.value)
+            kf.copyWith(time: math.max(0.0, kf.time + delta)),
+        ],
+    };
+    return camera.copyWith(tracks: nextTracks);
+  }
+
   CubicBezierEasing? _parseEasing(dynamic raw) {
     if (raw == null) return null;
     if (raw is String) return CubicBezierEasing.fromPreset(raw);
@@ -1338,6 +1905,8 @@ class _ApplyOutcome {
     this.nextProject,
     this.data = const {},
     this.errorCode,
+    this.enterShotId,
+    this.exitToMaster = false,
   });
 
   final bool ok;
@@ -1346,6 +1915,8 @@ class _ApplyOutcome {
   final ParadoxProject? nextProject;
   final Map<String, dynamic> data;
   final String? errorCode;
+  final String? enterShotId;
+  final bool exitToMaster;
 
   factory _ApplyOutcome.mutated(
     ParadoxProject next,
@@ -1363,12 +1934,16 @@ class _ApplyOutcome {
   factory _ApplyOutcome.readOnly(
     String message, {
     Map<String, dynamic> data = const {},
+    String? enterShotId,
+    bool exitToMaster = false,
   }) =>
       _ApplyOutcome._(
         ok: true,
         mutated: false,
         message: message,
         data: data,
+        enterShotId: enterShotId,
+        exitToMaster: exitToMaster,
       );
 
   factory _ApplyOutcome.error(String code, String message) => _ApplyOutcome._(

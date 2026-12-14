@@ -746,6 +746,15 @@ class _HomeProjectsScreenState extends State<HomeProjectsScreen> {
               name: 'واحة الفضاء ${_studio.savedProjects.length + 1}',
             ),
       ),
+      (
+        title: 'قصة متعددة اللقطات (تايم لاين متداخل)',
+        desc: 'لقطتان مستقلتان ولكل لقطة طبقاتها وكاميرتها وصوتها الخاص',
+        meta: '8 ثوانٍ • لقطتان + موسيقى',
+        icon: Icons.movie_filter_outlined,
+        builder: () => ParadoxProject.createMultiShotStoryTemplate(
+              name: 'قصة لقطات ${_studio.savedProjects.length + 1}',
+            ),
+      ),
     ];
 
     return GridView.builder(

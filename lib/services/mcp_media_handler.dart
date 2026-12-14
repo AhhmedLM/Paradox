@@ -118,10 +118,22 @@ class McpMediaHandler {
         0.0;
     final scale = ((args['scale'] as num?)?.toDouble() ?? 0.5).clamp(0.15, 1.0);
     final uploadToCloud = (args['uploadToCloud'] as bool?) ?? false;
+    final shotId = args['shotId'] as String?;
+    var targetProject = commandEngine.project;
+    if (shotId != null && shotId.isNotEmpty) {
+      final shot = commandEngine.project.findShot(shotId);
+      if (shot == null) {
+        return McpToolCallResult(
+          isError: true,
+          content: [_text('اللقطة غير موجودة: $shotId')],
+        );
+      }
+      targetProject = shot.toSubProject(commandEngine.project);
+    }
 
     try {
       final rawList = await exporter.renderFramePngBytes(
-        project: commandEngine.project,
+        project: targetProject,
         timeSeconds: time,
         imageCache: cache,
         scale: scale,
@@ -440,7 +452,21 @@ class McpMediaHandler {
           fallbackSeed: name,
         );
         waveformPeaks = extracted.peaks;
-        durationSec = extracted.durationSeconds ?? 5.0;
+        var resolvedDur = extracted.durationSeconds;
+        if (resolvedDur == null) {
+          final probed =
+              await storageService.probeAudioFile(localPath, bucketCount: 72);
+          if (probed != null) {
+            if (probed.durationSeconds != null &&
+                probed.durationSeconds! > 0.1) {
+              resolvedDur = probed.durationSeconds;
+            }
+            if (probed.peaks != null && probed.peaks!.isNotEmpty) {
+              waveformPeaks = probed.peaks!;
+            }
+          }
+        }
+        durationSec = resolvedDur ?? 5.0;
       } else {
         final dims = await _tryDecodeImageDimensions(bytes);
         if (dims != null) {
@@ -485,10 +511,13 @@ class McpMediaHandler {
       final addToScene = (args['addToScene'] as bool?) ?? false;
 
       if (addToScene) {
+        final shotId = args['shotId'] as String?;
+        final hasShotId = shotId != null && shotId.isNotEmpty;
         if (assetType == MediaAssetType.image) {
           final layerRes = commandEngine.execute(
             'add_layer',
             {
+              if (hasShotId) 'shotId': shotId,
               'name': name,
               'assetId': assetId,
               'width': math.min(width.toDouble(), 720.0),
@@ -504,20 +533,27 @@ class McpMediaHandler {
             createdLayerId = layerRes.data['layerId'] as String?;
           }
         } else {
-          if (commandEngine.project.audioTracks.isEmpty) {
+          final targetTracks = hasShotId
+              ? (commandEngine.project.findShot(shotId)?.audioTracks ?? const [])
+              : commandEngine.project.audioTracks;
+          if (targetTracks.isEmpty) {
             final trRes = commandEngine.execute(
               'add_audio_track',
-              {'name': 'مسار صوتي AI'},
+              {
+                if (hasShotId) 'shotId': shotId,
+                'name': 'مسار صوتي AI',
+              },
               source: 'mcp',
             );
             usedTrackId = trRes.data['trackId'] as String?;
           } else {
-            usedTrackId = commandEngine.project.audioTracks.first.id;
+            usedTrackId = targetTracks.first.id;
           }
           if (usedTrackId != null) {
             final clipRes = commandEngine.execute(
               'add_audio_clip',
               {
+                if (hasShotId) 'shotId': shotId,
                 'trackId': usedTrackId,
                 'assetId': assetId,
                 'name': name,

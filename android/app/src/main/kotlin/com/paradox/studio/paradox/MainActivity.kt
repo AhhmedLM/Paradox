@@ -7,9 +7,17 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        val videoEncoder = NativeVideoEncoder(applicationContext)
+
         MethodChannel(
-            flutterEngine.dartExecutor.binaryMessenger,
+            messenger,
             "com.paradox.studio/video_encoder"
-        ).setMethodCallHandler(NativeVideoEncoder(applicationContext))
+        ).setMethodCallHandler(videoEncoder)
+
+        messenger.setMessageHandler(
+            "com.paradox.studio/video_frame_stream",
+            videoEncoder::onBinaryFrameMessage
+        )
     }
 }

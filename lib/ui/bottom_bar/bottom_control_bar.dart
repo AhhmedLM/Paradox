@@ -31,7 +31,7 @@ class BottomControlBar extends StatelessWidget {
     final anyAiActive = aiRunning || cloudConnected;
 
     return Container(
-      height: 50,
+      height: 54,
       padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: const BoxDecoration(
         color: ParadoxColors.bgBlack,
@@ -41,7 +41,7 @@ class BottomControlBar extends StatelessWidget {
       ),
       child: Row(
         children: [
-          // Transport controls (Samsung Studio clean monochrome style)
+          // Transport controls (LTR-aligned to match LTR timeline)
           _transportControls(),
           const SizedBox(width: 10),
 
@@ -50,7 +50,7 @@ class BottomControlBar extends StatelessWidget {
             valueListenable: controller.playheadNotifier,
             builder: (_, sec, _) {
               return Container(
-                height: 30,
+                height: 34,
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
@@ -112,7 +112,7 @@ class BottomControlBar extends StatelessWidget {
                       onTap: stylus.cyclePalmRejectionMode,
                       borderRadius: BorderRadius.circular(99),
                       child: Container(
-                        height: 30,
+                        height: 34,
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                         decoration: BoxDecoration(
                           color: stylus.palmRejectionMode !=
@@ -155,8 +155,8 @@ class BottomControlBar extends StatelessWidget {
 
           // Samsung Studio grouped Undo / Redo pill capsule
           Container(
-            height: 30,
-            padding: const EdgeInsets.symmetric(horizontal: 3),
+            height: 34,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
             decoration: BoxDecoration(
               color: ParadoxColors.bgElevated,
               borderRadius: BorderRadius.circular(99),
@@ -173,7 +173,7 @@ class BottomControlBar extends StatelessWidget {
                 ),
                 Container(
                   width: 1,
-                  height: 14,
+                  height: 16,
                   color: ParadoxColors.borderSubtle,
                 ),
                 _capsuleIcon(
@@ -193,7 +193,7 @@ class BottomControlBar extends StatelessWidget {
             onTap: () => controller.setCustomTab(CustomPanelTab.ai),
             borderRadius: BorderRadius.circular(99),
             child: Container(
-              height: 30,
+              height: 34,
               padding: const EdgeInsets.symmetric(horizontal: 10),
               decoration: BoxDecoration(
                 color: ParadoxColors.bgElevated,
@@ -236,63 +236,66 @@ class BottomControlBar extends StatelessWidget {
   }
 
   Widget _transportControls() {
-    return Container(
-      height: 32,
-      padding: const EdgeInsets.symmetric(horizontal: 3),
-      decoration: BoxDecoration(
-        color: ParadoxColors.bgElevated,
-        borderRadius: BorderRadius.circular(99),
-        border: Border.all(color: ParadoxColors.borderSubtle),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _capsuleIcon(
-            icon: Icons.skip_next_rounded,
-            tooltip: 'البداية',
-            onTap: controller.stop,
-          ),
-          _capsuleIcon(
-            icon: Icons.chevron_right_rounded,
-            tooltip: 'إطار سابق',
-            onTap: () => controller.stepFrame(-1),
-          ),
-          ValueListenableBuilder<bool>(
-            valueListenable: controller.isPlayingNotifier,
-            builder: (_, playing, _) {
-              return InkWell(
-                onTap: controller.togglePlay,
-                borderRadius: BorderRadius.circular(99),
-                child: Container(
-                  width: 30,
-                  height: 26,
-                  decoration: BoxDecoration(
-                    color: ParadoxColors.accentPrimary,
-                    borderRadius: BorderRadius.circular(99),
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Container(
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        decoration: BoxDecoration(
+          color: ParadoxColors.bgElevated,
+          borderRadius: BorderRadius.circular(99),
+          border: Border.all(color: ParadoxColors.borderSubtle),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _capsuleIcon(
+              icon: Icons.skip_previous_rounded,
+              tooltip: 'البداية',
+              onTap: controller.stop,
+            ),
+            _capsuleIcon(
+              icon: Icons.chevron_left_rounded,
+              tooltip: 'إطار سابق',
+              onTap: () => controller.stepFrame(-1),
+            ),
+            ValueListenableBuilder<bool>(
+              valueListenable: controller.isPlayingNotifier,
+              builder: (_, playing, _) {
+                return InkWell(
+                  onTap: controller.togglePlay,
+                  borderRadius: BorderRadius.circular(99),
+                  child: Container(
+                    width: 34,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: ParadoxColors.accentPrimary,
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Icon(
+                      playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                      size: 19,
+                      color: ParadoxColors.bgBlack,
+                    ),
                   ),
-                  child: Icon(
-                    playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                    size: 18,
-                    color: ParadoxColors.bgBlack,
-                  ),
-                ),
-              );
-            },
-          ),
-          _capsuleIcon(
-            icon: Icons.chevron_left_rounded,
-            tooltip: 'إطار تالٍ',
-            onTap: () => controller.stepFrame(1),
-          ),
-          _capsuleIcon(
-            icon: Icons.repeat_rounded,
-            tooltip: 'تكرار',
-            color: controller.loop
-                ? ParadoxColors.textPrimary
-                : ParadoxColors.textMuted,
-            onTap: () => controller.setLoop(!controller.loop),
-          ),
-        ],
+                );
+              },
+            ),
+            _capsuleIcon(
+              icon: Icons.chevron_right_rounded,
+              tooltip: 'إطار تالٍ',
+              onTap: () => controller.stepFrame(1),
+            ),
+            _capsuleIcon(
+              icon: Icons.repeat_rounded,
+              tooltip: 'تكرار',
+              color: controller.loop
+                  ? ParadoxColors.textPrimary
+                  : ParadoxColors.textMuted,
+              onTap: () => controller.setLoop(!controller.loop),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -310,11 +313,11 @@ class BottomControlBar extends StatelessWidget {
         onTap: enabled ? onTap : null,
         borderRadius: BorderRadius.circular(99),
         child: SizedBox(
-          width: 28,
-          height: 26,
+          width: 32,
+          height: 30,
           child: Icon(
             icon,
-            size: 16,
+            size: 18,
             color: enabled
                 ? (color ?? ParadoxColors.textPrimary)
                 : ParadoxColors.textMuted.withValues(alpha: 0.4),
@@ -336,8 +339,8 @@ class BottomControlBar extends StatelessWidget {
         onTap: () => controller.stylus.setTool(tool),
         borderRadius: BorderRadius.circular(99),
         child: Container(
-          height: 30,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: 11),
           decoration: BoxDecoration(
             color: active
                 ? ParadoxColors.accentPrimary

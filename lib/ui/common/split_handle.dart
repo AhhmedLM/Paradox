@@ -58,28 +58,28 @@ class _SplitHandleState extends State<SplitHandle> {
             ? (_) => setState(() => _dragging = false)
             : null,
         child: Container(
-          height: isHorizontalBar ? 12 : double.infinity,
-          width: isHorizontalBar ? double.infinity : 8,
+          height: isHorizontalBar ? 14 : double.infinity,
+          width: isHorizontalBar ? double.infinity : 12,
           color: ParadoxColors.bgBlack,
           alignment: Alignment.center,
           child: isHorizontalBar
               ? Container(
-                  width: active ? 46 : 34,
-                  height: 3.2,
+                  width: active ? 52 : 38,
+                  height: 3.6,
                   decoration: BoxDecoration(
                     color: active
-                        ? ParadoxColors.textSecondary
+                        ? ParadoxColors.textPrimary
                         : ParadoxColors.borderActive,
                     borderRadius: BorderRadius.circular(99),
                   ),
                 )
               : Container(
-                  width: 2.5,
-                  height: active ? 42 : 30,
+                  width: 3.2,
+                  height: active ? 48 : 34,
                   decoration: BoxDecoration(
                     color: active
-                        ? ParadoxColors.textSecondary
-                        : ParadoxColors.borderSubtle,
+                        ? ParadoxColors.textPrimary
+                        : ParadoxColors.borderActive,
                     borderRadius: BorderRadius.circular(99),
                   ),
                 ),

@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -87,22 +88,39 @@ class FrameExporterService {
     await audioDir.create(recursive: true);
 
     var rendered = 0;
-    for (var i = 0; i < totalFrames; i++) {
-      if (isCancelled?.call() == true) break;
-      final t = i / fps;
+    const concurrency = 4;
+    final pendingFrames = Queue<Future<void>>();
+    var nextFrame = 0;
+
+    Future<void> renderAndWriteFrame(int idx) async {
+      final t = idx / fps;
       final pngBytes = await renderFramePngBytes(
         project: project,
         timeSeconds: t,
         imageCache: imageCache,
         scale: resolutionScale,
       );
-      final frameName = 'frame_${(i + 1).toString().padLeft(4, '0')}.png';
+      if (isCancelled?.call() == true) return;
+      final frameName = 'frame_${(idx + 1).toString().padLeft(4, '0')}.png';
       await File(p.join(framesDir.path, frameName)).writeAsBytes(pngBytes);
       rendered++;
       onProgress?.call(rendered, totalFrames);
     }
 
-    // Export procedural / embedded audio assets alongside frames for muxing
+    while (nextFrame < totalFrames) {
+      if (isCancelled?.call() == true) break;
+      while (pendingFrames.length >= concurrency) {
+        await pendingFrames.removeFirst();
+      }
+      if (isCancelled?.call() == true) break;
+      final idx = nextFrame++;
+      pendingFrames.addLast(renderAndWriteFrame(idx));
+    }
+    if (pendingFrames.isNotEmpty) {
+      await Future.wait(pendingFrames);
+    }
+
+    // Export procedural / embedded / disk audio assets alongside frames for muxing
     final exportedAudioAssets = <Map<String, dynamic>>[];
     for (final asset in project.assets) {
       if (asset.type.key != 'audio') continue;
@@ -118,11 +136,25 @@ class FrameExporterService {
           'assetId': asset.id,
           'file': 'audio/${asset.id}.wav',
         });
-      } else if (asset.filePath != null) {
-        exportedAudioAssets.add({
-          'assetId': asset.id,
-          'sourceFile': asset.filePath,
-        });
+      } else if (asset.filePath != null && asset.filePath!.isNotEmpty) {
+        final srcFile = File(asset.filePath!);
+        if (await srcFile.exists()) {
+          final ext = p.extension(srcFile.path).isNotEmpty
+              ? p.extension(srcFile.path)
+              : '.wav';
+          final destName = '${asset.id}$ext';
+          await srcFile.copy(p.join(audioDir.path, destName));
+          exportedAudioAssets.add({
+            'assetId': asset.id,
+            'file': 'audio/$destName',
+            'sourceFile': asset.filePath,
+          });
+        } else {
+          exportedAudioAssets.add({
+            'assetId': asset.id,
+            'sourceFile': asset.filePath,
+          });
+        }
       }
     }
 

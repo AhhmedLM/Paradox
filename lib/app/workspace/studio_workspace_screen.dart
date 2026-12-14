@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/engine/audio_pcm_mixer.dart';
 import '../../services/video_exporter_service.dart';
 import '../../state/studio_controller.dart';
 import '../../ui/bottom_bar/bottom_control_bar.dart';
@@ -13,7 +14,7 @@ import '../theme/paradox_theme.dart';
 
 /// Main Landscape Arabic RTL Studio Editor featuring:
 /// - Minimal Samsung Notes/Studio top bar: Back to Home («القائمة الرئيسية»),
-///   editable project title, Save («حفظ») with saved status, Save As, Export.
+///   editable project title, layout/sidebar toggles, Quick Guide («؟»), Save, Export.
 /// - Exact 5-region workspace with draggable split handles:
 ///   1. Viewport (Top-Right)
 ///   2. Media & File Browser (Top-Left)
@@ -38,8 +39,31 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
   double _viewportHeightFraction = 0.62;
   double _leftSidebarWidth = 300.0;
   double _mediaHeightFraction = 0.46;
+  bool _sidebarCollapsed = false;
+  int _layoutPreset = 0; // 0 = Balanced, 1 = Viewport focus, 2 = Timeline focus
 
   StudioController get _studio => widget.controller;
+
+  void _cycleLayoutPreset() {
+    setState(() {
+      _layoutPreset = (_layoutPreset + 1) % 3;
+      _viewportHeightFraction = switch (_layoutPreset) {
+        1 => 0.74,
+        2 => 0.44,
+        _ => 0.62,
+      };
+    });
+  }
+
+  void _resetWorkspaceLayout() {
+    setState(() {
+      _sidebarCollapsed = false;
+      _layoutPreset = 0;
+      _viewportHeightFraction = 0.62;
+      _leftSidebarWidth = 300.0;
+      _mediaHeightFraction = 0.46;
+    });
+  }
 
   void _handleBackToHome() {
     _studio.pause();
@@ -50,6 +74,136 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
       );
     }
     widget.onNavigateHome?.call();
+  }
+
+  Future<void> _showQuickGuideDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.help_outline_rounded, size: 19),
+            SizedBox(width: 8),
+            Text(
+              'دليل استخدام Paradox السريع',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 480,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _guideRow(
+                  icon: Icons.open_with_rounded,
+                  title: 'المستعرض ومقابض التحجيم والتدوير',
+                  desc:
+                      'اضغط على أي طبقة لتحريكها، اسحب النقاط البيضاء في الزوايا لتغيير الحجم، واسحب المقبض العلوي الدائري لتدوير الطبقة مع قراءة مباشرة للزاوية والحجم.',
+                ),
+                const SizedBox(height: 8),
+                _guideRow(
+                  icon: Icons.movie_filter_outlined,
+                  title: 'نظام اللقطات (تايم لاين خاص لكل لقطة)',
+                  desc:
+                      'أضف لقطة من «+ لقطة» في التايم لاين، ثم اضغط «دخول» لفتح التايم لاين الداخلي الخاص بها (طبقاتها وكاميرتها وصوتها المنفصل)، وعد للمشهد الرئيسي في أي وقت.',
+                ),
+                const SizedBox(height: 8),
+                _guideRow(
+                  icon: Icons.linear_scale_rounded,
+                  title: 'التايم لاين والقص السريع',
+                  desc:
+                      'اسحب طرفي أي طبقة أو مقطع صوتي لتغيير البداية والنهاية، اسحب الرأس الأبيض للمؤشر الزمني، أو استخدم زر «قص عند المؤشر» من شريط التايم لاين.',
+                ),
+                const SizedBox(height: 8),
+                _guideRow(
+                  icon: Icons.touch_app_outlined,
+                  title: 'القلم S-Pen واللمس بالإصبع',
+                  desc:
+                      'يدعم المستعرض القلم واللمس معاً في وضع «عزل ذكي» (ويعزل فقط راحة اليد الكبيرة). إذا كان «القلم فقط» مفعلاً سيظهر تنبيه يمكنك من إعادة اللمس بضغطة.',
+                ),
+                const SizedBox(height: 8),
+                _guideRow(
+                  icon: Icons.audiotrack_rounded,
+                  title: 'الصوت والتصدير المتعدد MP4',
+                  desc:
+                      'استورد MP3 أو WAV أو M4A أو OGG وأضفه إلى التايم لاين. يتم تصدير الإطارات بشكل متوازٍ متعدد في نفس الوقت مع دمج الصوت بصيغة AAC ستيريو.',
+                ),
+                const SizedBox(height: 8),
+                _guideRow(
+                  icon: Icons.auto_awesome_outlined,
+                  title: 'أتمتة الذكاء الاصطناعي AI',
+                  desc:
+                      'يمكنك إخفاء اللوحة الجانبية من الأعلى لتوسيع مساحة العمل، أو فتح تبويب «الذكاء AI» لربط الخادم المحلي أو السحابي مع Gemini.',
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('فهمت'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _guideRow({
+    required IconData icon,
+    required String title,
+    required String desc,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: ParadoxColors.bgDeep,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: ParadoxColors.borderSubtle),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: ParadoxColors.bgInteractive,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(icon, size: 16, color: ParadoxColors.textPrimary),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: ParadoxColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  desc,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: ParadoxColors.textSecondary,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _showRenameDialog() async {
@@ -118,26 +272,41 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
     var mode = 0; // 0 = MP4 Video, 1 = PNG Sequence, 2 = Single Frame PNG
     var resolution = VideoResolutionPreset.p720;
     var quality = VideoQualityPreset.high;
+    var parallelWorkers = 0; // 0 = Auto multi-frame
     var fps = _studio.project.fps.clamp(24, 60);
     if (fps != 24 && fps != 30 && fps != 60) fps = 30;
     var includeAudio = true;
     var saveToGallery = true;
     var useCustomRange = false;
-    final autoEnd = _studio.effectiveDuration;
+    var exportActiveShotOnly = false;
+    final initialEnd = _studio.project.effectiveDuration;
     final startCtrl = TextEditingController(text: '0.0');
-    final endCtrl = TextEditingController(text: autoEnd.toStringAsFixed(1));
+    final endCtrl = TextEditingController(text: initialEnd.toStringAsFixed(1));
 
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
+          final targetProj = (exportActiveShotOnly && _studio.activeShot != null)
+              ? _studio.activeShot!.toSubProject(_studio.project)
+              : _studio.project;
+          final autoEnd = targetProj.effectiveDuration;
           final parsedStart =
               (double.tryParse(startCtrl.text.trim()) ?? 0.0).clamp(0.0, 99999.0);
           final parsedEnd = double.tryParse(endCtrl.text.trim()) ?? autoEnd;
-          final effectiveSpan = useCustomRange
-              ? (parsedEnd - parsedStart).clamp(0.2, 99999.0)
+          final effectiveStart = useCustomRange ? parsedStart : 0.0;
+          final effectiveEnd = useCustomRange
+              ? (parsedEnd > parsedStart + 0.1 ? parsedEnd : parsedStart + 0.2)
               : autoEnd;
+          final effectiveSpan =
+              (effectiveEnd - effectiveStart).clamp(0.2, 99999.0);
           final estFrames = (effectiveSpan * fps).ceil();
+
+          final activeClips = AudioPcmMixer.collectActiveAudioClips(
+            targetProj,
+            startSeconds: effectiveStart,
+            endSeconds: effectiveEnd,
+          );
 
           return AlertDialog(
             title: const Row(
@@ -151,7 +320,7 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
               ],
             ),
             content: SizedBox(
-              width: 440,
+              width: 450,
               child: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -171,6 +340,44 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
                     const SizedBox(height: 12),
 
                     if (mode == 0) ...[
+                      if (_studio.isInsideShot) ...[
+                        const Text(
+                          'نطاق التصدير',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: ParadoxColors.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        SegmentedButton<bool>(
+                          segments: [
+                            ButtonSegment(
+                              value: false,
+                              label: Text(
+                                'المشروع الكامل (${_studio.project.effectiveDuration.toStringAsFixed(1)}ث)',
+                                style: const TextStyle(fontSize: 10.5),
+                              ),
+                            ),
+                            ButtonSegment(
+                              value: true,
+                              label: Text(
+                                'اللقطة فقط (${_studio.activeShot!.duration.toStringAsFixed(1)}ث)',
+                                style: const TextStyle(fontSize: 10.5),
+                              ),
+                            ),
+                          ],
+                          selected: {exportActiveShotOnly},
+                          onSelectionChanged: (s) => setDialogState(() {
+                            exportActiveShotOnly = s.first;
+                            final newEnd = exportActiveShotOnly &&
+                                    _studio.activeShot != null
+                                ? _studio.activeShot!.duration
+                                : _studio.project.effectiveDuration;
+                            endCtrl.text = newEnd.toStringAsFixed(1);
+                          }),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
                       // Resolution
                       const Text(
                         'الدقة',
@@ -252,6 +459,39 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
                       ),
                       const SizedBox(height: 10),
 
+                      // Parallel multi-frame rendering concurrency
+                      const Text(
+                        'تعدد معالجة الإطارات في نفس اللحظة',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: ParadoxColors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final opt in const [
+                            (val: 0, label: 'تلقائي متعدد'),
+                            (val: 2, label: '×2'),
+                            (val: 4, label: '×4'),
+                            (val: 6, label: '×6'),
+                          ])
+                            ChoiceChip(
+                              label: Text(
+                                opt.label,
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                              selected: parallelWorkers == opt.val,
+                              onSelected: (_) => setDialogState(
+                                () => parallelWorkers = opt.val,
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+
                       // Auto-end vs Custom range
                       Row(
                         children: [
@@ -323,6 +563,49 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
                           ),
                         ],
                       ),
+                      if (includeAudio)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 6),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: ParadoxColors.bgDeep,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: activeClips.isEmpty
+                                  ? ParadoxColors.accentAmber.withValues(alpha: 0.5)
+                                  : ParadoxColors.accentEmerald
+                                      .withValues(alpha: 0.5),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                activeClips.isEmpty
+                                    ? Icons.volume_off_outlined
+                                    : Icons.graphic_eq_rounded,
+                                size: 14,
+                                color: activeClips.isEmpty
+                                    ? ParadoxColors.accentAmber
+                                    : ParadoxColors.accentEmerald,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  activeClips.isEmpty
+                                      ? 'لا توجد مقاطع صوتية نشطة في التايم لاين حالياً (تأكد من وجود مقطع وعدم كتم المسار M).'
+                                      : 'سيتم دمج ${activeClips.length} مقطع صوتي بنظام AAC ستيريو مع الفيديو.',
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    color: ParadoxColors.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       Row(
                         children: [
                           const Expanded(
@@ -348,7 +631,7 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
                       ),
                     ] else if (mode == 1) ...[
                       Text(
-                        'تصدير كامل المشهد (${autoEnd.toStringAsFixed(1)}ث) كسلسلة إطارات PNG مع ملفات الصوت وملف .paradox ومخطط FFmpeg.',
+                        'تصدير كامل المشهد (${autoEnd.toStringAsFixed(1)}ث) كسلسلة إطارات PNG بالتوازي مع ملفات الصوت وملف .paradox ومخطط FFmpeg.',
                         style: const TextStyle(
                           fontSize: 11.5,
                           color: ParadoxColors.textSecondary,
@@ -400,9 +683,11 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
                         quality: quality,
                         includeAudio: includeAudio,
                         saveToGallery: saveToGallery,
+                        parallelWorkers: parallelWorkers,
                         startSeconds: customStart,
                         endSeconds: customEnd,
                       ),
+                      exportActiveShotOnly: exportActiveShotOnly,
                     );
                   } else if (mode == 1) {
                     await _studio.exportAnimationBundle(
@@ -487,6 +772,13 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
                                       child: ViewportPanel(
                                         key: const Key('paradox_viewport_panel'),
                                         controller: _studio,
+                                        onOpenProperties: () {
+                                          if (_sidebarCollapsed) {
+                                            setState(
+                                              () => _sidebarCollapsed = false,
+                                            );
+                                          }
+                                        },
                                       ),
                                     ),
                                     SplitHandle(
@@ -515,54 +807,56 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
                                 ),
                               ),
 
-                              SplitHandle(
-                                key: const Key('workspace_sidebar_splitter'),
-                                axis: Axis.vertical,
-                                onDoubleTap: () =>
-                                    setState(() => _leftSidebarWidth = 300.0),
-                                onDelta: (dx) {
-                                  setState(() {
-                                    _leftSidebarWidth = (sidebarW + dx)
-                                        .clamp(minSidebar, maxSidebar);
-                                  });
-                                },
-                              ),
-
-                              // LEFT (second in RTL): 2. متصفح الميديا + 3. مخصص
-                              SizedBox(
-                                width: sidebarW,
-                                child: Column(
-                                  children: [
-                                    SizedBox(
-                                      height: mediaH,
-                                      child: MediaBrowserPanel(
-                                        key: const Key('paradox_media_browser'),
-                                        controller: _studio,
-                                      ),
-                                    ),
-                                    SplitHandle(
-                                      key: const Key('media_custom_splitter'),
-                                      axis: Axis.horizontal,
-                                      onDoubleTap: () => setState(
-                                        () => _mediaHeightFraction = 0.46,
-                                      ),
-                                      onDelta: (dy) {
-                                        setState(() {
-                                          _mediaHeightFraction =
-                                              ((mediaH + dy) / totalH)
-                                                  .clamp(0.25, 0.72);
-                                        });
-                                      },
-                                    ),
-                                    Expanded(
-                                      child: CustomContextPanel(
-                                        key: const Key('paradox_custom_panel'),
-                                        controller: _studio,
-                                      ),
-                                    ),
-                                  ],
+                              if (!_sidebarCollapsed) ...[
+                                SplitHandle(
+                                  key: const Key('workspace_sidebar_splitter'),
+                                  axis: Axis.vertical,
+                                  onDoubleTap: () =>
+                                      setState(() => _leftSidebarWidth = 300.0),
+                                  onDelta: (dx) {
+                                    setState(() {
+                                      _leftSidebarWidth = (sidebarW + dx)
+                                          .clamp(minSidebar, maxSidebar);
+                                    });
+                                  },
                                 ),
-                              ),
+
+                                // LEFT (second in RTL): 2. متصفح الميديا + 3. مخصص
+                                SizedBox(
+                                  width: sidebarW,
+                                  child: Column(
+                                    children: [
+                                      SizedBox(
+                                        height: mediaH,
+                                        child: MediaBrowserPanel(
+                                          key: const Key('paradox_media_browser'),
+                                          controller: _studio,
+                                        ),
+                                      ),
+                                      SplitHandle(
+                                        key: const Key('media_custom_splitter'),
+                                        axis: Axis.horizontal,
+                                        onDoubleTap: () => setState(
+                                          () => _mediaHeightFraction = 0.46,
+                                        ),
+                                        onDelta: (dy) {
+                                          setState(() {
+                                            _mediaHeightFraction =
+                                                ((mediaH + dy) / totalH)
+                                                    .clamp(0.25, 0.72);
+                                          });
+                                        },
+                                      ),
+                                      Expanded(
+                                        child: CustomContextPanel(
+                                          key: const Key('paradox_custom_panel'),
+                                          controller: _studio,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ],
                           );
                         },
@@ -590,7 +884,7 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
 
     return Container(
       key: const Key('paradox_top_bar'),
-      height: 40,
+      height: 44,
       padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: const BoxDecoration(
         color: ParadoxColors.bgBlack,
@@ -607,7 +901,7 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
               onTap: _handleBackToHome,
               borderRadius: BorderRadius.circular(8),
               child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                padding: EdgeInsets.symmetric(horizontal: 6, vertical: 6),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -631,9 +925,9 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
             ),
 
           if (widget.onNavigateHome != null) ...[
-            const SizedBox(width: 6),
+            const SizedBox(width: 4),
             Container(width: 1, height: 16, color: ParadoxColors.borderSubtle),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
           ],
 
           // Editable project title
@@ -646,7 +940,7 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 220),
+                    constraints: const BoxConstraints(maxWidth: 165),
                     child: Text(
                       _studio.project.name,
                       maxLines: 1,
@@ -678,7 +972,7 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
           ),
 
           if (_studio.statusBanner != null) ...[
-            const SizedBox(width: 12),
+            const SizedBox(width: 10),
             Expanded(
               child: Text(
                 _studio.statusBanner!,
@@ -686,7 +980,7 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontSize: 10.5,
-                  color: ParadoxColors.textMuted,
+                  color: ParadoxColors.textSecondary,
                   letterSpacing: 0,
                 ),
               ),
@@ -694,13 +988,51 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
           ] else
             const Spacer(),
 
+          // Layout focus cycle button
+          _topIconBtn(
+            icon: Icons.view_agenda_outlined,
+            tooltip: switch (_layoutPreset) {
+              1 => 'النمط: تركيز المستعرض (اضغط للتبديل)',
+              2 => 'النمط: تركيز التايم لاين (اضغط للتبديل)',
+              _ => 'تبديل تخطيط المستعرض / التايم لاين',
+            },
+            active: _layoutPreset != 0,
+            onTap: _cycleLayoutPreset,
+          ),
+          const SizedBox(width: 5),
+
+          // Collapse/expand left sidebar (Media & Properties)
+          _topIconBtn(
+            key: const Key('toggle_sidebar_button'),
+            icon: _sidebarCollapsed
+                ? Icons.view_sidebar_rounded
+                : Icons.view_sidebar_outlined,
+            tooltip: _sidebarCollapsed
+                ? 'إظهار لوحة الميديا والخصائص'
+                : 'إخفاء اللوحة الجانبية لتوسيع العرض',
+            active: _sidebarCollapsed,
+            onTap: () =>
+                setState(() => _sidebarCollapsed = !_sidebarCollapsed),
+          ),
+          const SizedBox(width: 5),
+
+          // Quick Guide button (`?`)
+          _topIconBtn(
+            key: const Key('quick_guide_button'),
+            icon: Icons.help_outline_rounded,
+            tooltip: 'دليل سريع للاستخدام',
+            active: false,
+            onTap: _showQuickGuideDialog,
+          ),
+          const SizedBox(width: 6),
+
           // Explicit Save button («حفظ»)
           InkWell(
             key: const Key('studio_save_button'),
             onTap: saving ? null : () => _studio.saveCurrentProject(),
             borderRadius: BorderRadius.circular(99),
             child: Container(
-              height: 28,
+              height: 30,
               padding: const EdgeInsets.symmetric(horizontal: 11),
               decoration: BoxDecoration(
                 color: unsaved
@@ -754,49 +1086,70 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
 
           const SizedBox(width: 6),
 
-          // Export button or progress pill
+          // Export button or isolated ValueListenableBuilder progress pill
           if (_studio.isExporting)
-            InkWell(
-              onTap: _studio.cancelExport,
-              borderRadius: BorderRadius.circular(99),
-              child: Container(
-                height: 28,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                decoration: BoxDecoration(
-                  color: ParadoxColors.bgInteractive,
-                  borderRadius: BorderRadius.circular(99),
-                  border: Border.all(color: ParadoxColors.borderActive),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const SizedBox(
-                      width: 11,
-                      height: 11,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 1.6,
-                        color: ParadoxColors.textPrimary,
+            ValueListenableBuilder<ExportProgress>(
+              valueListenable: _studio.exportProgressNotifier,
+              builder: (_, prog, _) {
+                final pct = (prog.fraction * 100).round();
+                final fpsTxt = prog.framesPerSecond > 0.1
+                    ? ' • ${prog.framesPerSecond.toStringAsFixed(0)} fps'
+                    : '';
+                return Tooltip(
+                  message: prog.phaseAr.isNotEmpty
+                      ? '${prog.phaseAr} (اضغط للإلغاء)'
+                      : 'جارٍ التصدير...',
+                  child: InkWell(
+                    onTap: _studio.cancelExport,
+                    borderRadius: BorderRadius.circular(99),
+                    child: Container(
+                      height: 30,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      decoration: BoxDecoration(
+                        color: ParadoxColors.bgInteractive,
+                        borderRadius: BorderRadius.circular(99),
+                        border: Border.all(color: ParadoxColors.borderActive),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const SizedBox(
+                            width: 11,
+                            height: 11,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 1.6,
+                              color: ParadoxColors.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            '$pct% (${prog.doneFrames}/${prog.totalFrames}$fpsTxt)',
+                            textDirection: TextDirection.ltr,
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              color: ParadoxColors.textPrimary,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(
+                            Icons.close_rounded,
+                            size: 13,
+                            color: ParadoxColors.textSecondary,
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 6),
-                    Text(
-                      '${_studio.exportDoneFrames}/${_studio.exportTotalFrames}',
-                      textDirection: TextDirection.ltr,
-                      style: const TextStyle(
-                        fontSize: 10.5,
-                        color: ParadoxColors.textPrimary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+                  ),
+                );
+              },
             )
           else
             InkWell(
               onTap: _showExportDialog,
               borderRadius: BorderRadius.circular(99),
               child: Container(
-                height: 28,
+                height: 30,
                 padding: const EdgeInsets.symmetric(horizontal: 11),
                 decoration: BoxDecoration(
                   color: ParadoxColors.bgElevated,
@@ -828,7 +1181,7 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
 
           const SizedBox(width: 4),
 
-          // More options menu (Save As, Rename, Open File)
+          // More options menu (Save As, Rename, Open File, Reset Layout, Quick Guide)
           PopupMenuButton<String>(
             tooltip: 'المزيد',
             padding: EdgeInsets.zero,
@@ -842,6 +1195,12 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
                   break;
                 case 'open':
                   await _studio.pickAndOpenProject();
+                  break;
+                case 'reset_layout':
+                  _resetWorkspaceLayout();
+                  break;
+                case 'guide':
+                  await _showQuickGuideDialog();
                   break;
               }
             },
@@ -861,6 +1220,16 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
                 height: 36,
                 child: Text('فتح ملف .paradox', style: TextStyle(fontSize: 12)),
               ),
+              PopupMenuItem(
+                value: 'reset_layout',
+                height: 36,
+                child: Text('إعادة ضبط مساحة العمل', style: TextStyle(fontSize: 12)),
+              ),
+              PopupMenuItem(
+                value: 'guide',
+                height: 36,
+                child: Text('دليل الاستخدام السريع', style: TextStyle(fontSize: 12)),
+              ),
             ],
             child: const SizedBox(
               width: 30,
@@ -873,6 +1242,43 @@ class _StudioWorkspaceScreenState extends State<StudioWorkspaceScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _topIconBtn({
+    Key? key,
+    required IconData icon,
+    required String tooltip,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        key: key,
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          width: 30,
+          height: 30,
+          decoration: BoxDecoration(
+            color: active ? ParadoxColors.bgHover : ParadoxColors.bgElevated,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: active
+                  ? ParadoxColors.borderStrong
+                  : ParadoxColors.borderSubtle,
+            ),
+          ),
+          child: Icon(
+            icon,
+            size: 15,
+            color: active
+                ? ParadoxColors.textPrimary
+                : ParadoxColors.textSecondary,
+          ),
+        ),
       ),
     );
   }

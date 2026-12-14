@@ -17,9 +17,9 @@ class ParadoxColors {
   static const Color bgHover = Color(0xFF303030);
 
   // Subtle flat hairlines (never neon or glowing)
-  static const Color borderSubtle = Color(0xFF242424);
-  static const Color borderActive = Color(0xFF3D3D3D);
-  static const Color borderStrong = Color(0xFF5A5A5A);
+  static const Color borderSubtle = Color(0xFF2A2A2A);
+  static const Color borderActive = Color(0xFF424242);
+  static const Color borderStrong = Color(0xFF646464);
 
   // Restrained monochrome & muted functional accents (minimal color discipline)
   static const Color accentPrimary = Color(0xFFEAEAEA); // Clean Samsung white-silver
@@ -32,8 +32,8 @@ class ParadoxColors {
 
   // Typography hierarchy
   static const Color textPrimary = Color(0xFFF2F2F2);
-  static const Color textSecondary = Color(0xFF9C9C9C);
-  static const Color textMuted = Color(0xFF666666);
+  static const Color textSecondary = Color(0xFFA8A8A8);
+  static const Color textMuted = Color(0xFF8C8C8C);
 }
 
 class ParadoxTheme {

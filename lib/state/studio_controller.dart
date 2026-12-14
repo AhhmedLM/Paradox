@@ -9,10 +9,13 @@ import '../core/commands/command_result.dart';
 import '../core/engine/scene_evaluator.dart';
 import '../core/math/bezier_curve.dart';
 import '../core/math/path_fitter.dart';
+import '../core/models/audio_track.dart';
+import '../core/models/camera_25d.dart';
 import '../core/models/keyframe.dart';
 import '../core/models/layer_node.dart';
 import '../core/models/media_asset.dart';
 import '../core/models/paradox_project.dart';
+import '../core/models/shot_clip.dart';
 import '../services/ai_automation_server.dart';
 import '../services/asset_image_cache.dart';
 import '../services/audio_sync_service.dart';
@@ -64,6 +67,7 @@ class StudioController extends ChangeNotifier {
       onProjectChanged: _handleProjectChanged,
       onPlayheadCommand: _handlePlayheadCommand,
       onSelectionCommand: _handleSelectionCommand,
+      onShotNavigationCommand: _handleShotNavigationCommand,
       onLogAdded: (_) {},
     );
 
@@ -98,6 +102,9 @@ class StudioController extends ChangeNotifier {
     evaluatedSceneNotifier = ValueNotifier<EvaluatedScene>(initialScene);
     isPlayingNotifier = ValueNotifier<bool>(false);
     canvasRepaintNotifier = ValueNotifier<int>(0);
+    exportProgressNotifier = ValueNotifier<ExportProgress>(
+      const ExportProgress(),
+    );
 
     unawaited(_initializeLibrary());
 
@@ -122,6 +129,7 @@ class StudioController extends ChangeNotifier {
   late final ValueNotifier<EvaluatedScene> evaluatedSceneNotifier;
   late final ValueNotifier<bool> isPlayingNotifier;
   late final ValueNotifier<int> canvasRepaintNotifier;
+  late final ValueNotifier<ExportProgress> exportProgressNotifier;
 
   double _currentTime = 0.0;
   bool _isPlaying = false;
@@ -131,6 +139,9 @@ class StudioController extends ChangeNotifier {
   bool _showDepthGrid = false;
   double _timelinePixelsPerSecond = 105.0;
 
+  String? _activeShotId;
+  String? _selectedShotId;
+  double _savedMasterTime = 0.0;
   String? _selectedLayerId;
   String? _selectedAudioTrackId;
   String? _selectedAudioClipId;
@@ -151,10 +162,8 @@ class StudioController extends ChangeNotifier {
 
   String? _statusBanner;
   bool _isExporting = false;
-  int _exportDoneFrames = 0;
-  int _exportTotalFrames = 0;
-  String _exportPhaseLabel = '';
   bool _cancelExportRequested = false;
+  String? _previewingAudioAssetId;
   bool _libraryLoaded = false;
   List<SavedProjectInfo> _savedProjects = const [];
   bool _disposed = false;
@@ -167,7 +176,24 @@ class StudioController extends ChangeNotifier {
 
   // Getters
   ParadoxProject get project => commandEngine.project;
-  double get effectiveDuration => project.effectiveDuration;
+  String? get activeShotId => _activeShotId;
+  ShotClip? get activeShot =>
+      _activeShotId == null ? null : project.findShot(_activeShotId!);
+  bool get isInsideShot => activeShot != null;
+  String? get selectedShotId => _selectedShotId;
+  ShotClip? get selectedShot =>
+      _selectedShotId == null ? null : project.findShot(_selectedShotId!);
+
+  /// Active timeline scope: the open Shot's isolated timeline when inside a
+  /// Shot, or the master project when at the root.
+  ParadoxProject get activeTimelineProject =>
+      activeShot?.toSubProject(project) ?? project;
+  List<ImageLayer> get activeLayers => activeTimelineProject.layers;
+  List<AudioTrack> get activeAudioTracks => activeTimelineProject.audioTracks;
+  Camera25D get activeCamera => activeTimelineProject.camera;
+
+  double get effectiveDuration =>
+      activeShot != null ? activeShot!.duration : project.effectiveDuration;
   EvaluatedScene get evaluatedScene => evaluatedSceneNotifier.value;
   double get currentTime => _currentTime;
   int get currentFrame => (_currentTime * project.fps).round();
@@ -191,14 +217,15 @@ class StudioController extends ChangeNotifier {
   DateTime? get lastSavedAt => _lastSavedAt;
   String? get statusBanner => _statusBanner;
   bool get isExporting => _isExporting;
-  int get exportDoneFrames => _exportDoneFrames;
-  int get exportTotalFrames => _exportTotalFrames;
-  String get exportPhaseLabel => _exportPhaseLabel;
+  int get exportDoneFrames => exportProgressNotifier.value.doneFrames;
+  int get exportTotalFrames => exportProgressNotifier.value.totalFrames;
+  String get exportPhaseLabel => exportProgressNotifier.value.phaseAr;
+  String? get previewingAudioAssetId => _previewingAudioAssetId;
   bool get libraryLoaded => _libraryLoaded;
   List<SavedProjectInfo> get savedProjects => _savedProjects;
 
   ImageLayer? get selectedLayer =>
-      _selectedLayerId == null ? null : project.findLayer(_selectedLayerId!);
+      _selectedLayerId == null ? null : activeTimelineProject.findLayer(_selectedLayerId!);
 
   EvaluatedLayer? get selectedEvaluatedLayer => _selectedLayerId == null
       ? null
@@ -220,10 +247,16 @@ class StudioController extends ChangeNotifier {
   void _selectDefaultLayerFor(ParadoxProject proj) {
     if (proj.findLayer('layer_glider') != null) {
       _selectedLayerId = 'layer_glider';
+      _selectedShotId = null;
     } else if (proj.layers.isNotEmpty) {
       _selectedLayerId = proj.layers.last.id;
+      _selectedShotId = null;
+    } else if (proj.shots.isNotEmpty) {
+      _selectedLayerId = null;
+      _selectedShotId = proj.shots.first.id;
     } else {
       _selectedLayerId = null;
+      _selectedShotId = null;
     }
     _cameraSelected = false;
     _selectedAudioTrackId = null;
@@ -245,7 +278,7 @@ class StudioController extends ChangeNotifier {
     _safeNotifyListeners();
   }
 
-  // --- Selection & Panel Controls ---
+  // --- Selection, Shot Navigation & Panel Controls ---
 
   void setCustomTab(CustomPanelTab tab) {
     if (_customTab == tab) return;
@@ -253,11 +286,140 @@ class StudioController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void selectShot(String? shotId) {
+    if (_selectedShotId == shotId &&
+        _selectedLayerId == null &&
+        !_cameraSelected &&
+        _selectedAudioTrackId == null) {
+      return;
+    }
+    _selectedShotId = shotId;
+    if (shotId != null) {
+      _selectedLayerId = null;
+      _cameraSelected = false;
+      _selectedAudioTrackId = null;
+      _selectedAudioClipId = null;
+    }
+    _bumpCanvasRepaint();
+    notifyListeners();
+  }
+
+  void enterShot(String shotId) {
+    final shot = project.findShot(shotId);
+    if (shot == null) return;
+    pause();
+    if (_activeShotId == null) {
+      _savedMasterTime = _currentTime;
+    }
+    _activeShotId = shot.id;
+    _selectedShotId = shot.id;
+    commandEngine.activeShotId = shot.id;
+
+    final localT = shot.containsTime(_savedMasterTime)
+        ? shot.masterToLocalTime(_savedMasterTime)
+        : 0.0;
+    _currentTime = localT;
+    playheadNotifier.value = localT;
+
+    _cameraSelected = false;
+    _selectedAudioTrackId = null;
+    _selectedAudioClipId = null;
+    _selectedLayerId = shot.layers.isNotEmpty ? shot.layers.last.id : null;
+    _recomputeEvaluatedScene();
+    _statusBanner = 'تحرير التايم لاين الداخلي للقطة «${shot.name}»';
+    notifyListeners();
+  }
+
+  void exitShot() {
+    final prevId = _activeShotId;
+    if (prevId == null) return;
+    pause();
+    final prevShot = project.findShot(prevId);
+    final mappedMaster = prevShot != null
+        ? (prevShot.startTime + (_currentTime - prevShot.trimStart))
+            .clamp(0.0, double.infinity)
+        : _savedMasterTime;
+
+    _activeShotId = null;
+    commandEngine.activeShotId = null;
+    _selectedShotId = prevShot?.id;
+    _selectedLayerId = null;
+    _cameraSelected = false;
+    _selectedAudioTrackId = null;
+    _selectedAudioClipId = null;
+    _currentTime = mappedMaster;
+    playheadNotifier.value = mappedMaster;
+    _recomputeEvaluatedScene();
+    _statusBanner = 'العودة إلى التايم لاين الرئيسي';
+    notifyListeners();
+  }
+
+  Future<String?> createNewShot({
+    String? name,
+    double duration = 4.0,
+    double? startTime,
+    bool enterImmediately = false,
+    bool withStarterLayer = true,
+  }) async {
+    if (_activeShotId != null) {
+      exitShot();
+    }
+    final res = dispatch('add_shot', {
+      'name': ?name,
+      'startTime': ?startTime,
+      'duration': duration,
+      'withStarterLayer': withStarterLayer,
+    });
+    final newId = res.data['shotId'] as String?;
+    if (newId != null) {
+      if (enterImmediately) {
+        enterShot(newId);
+      } else {
+        selectShot(newId);
+      }
+    }
+    return newId;
+  }
+
+  void duplicateShot(String shotId) {
+    final res = dispatch('duplicate_shot', {'shotId': shotId});
+    final newId = res.data['shotId'] as String?;
+    if (newId != null && _activeShotId == null) {
+      selectShot(newId);
+    }
+  }
+
+  void splitShotAtPlayhead(String shotId) {
+    dispatch('split_shot', {'shotId': shotId, 'time': _currentTime});
+  }
+
+  void packMasterIntoShot({String? name}) {
+    final res = dispatch('pack_layers_into_shot', {
+      'name': ?name,
+    });
+    final newId = res.data['shotId'] as String?;
+    if (newId != null) {
+      _selectedLayerId = null;
+      _cameraSelected = false;
+      selectShot(newId);
+    }
+  }
+
+  void fitShotDurationToContent(String shotId) {
+    dispatch('update_shot', {
+      'shotId': shotId,
+      'fitDurationToContent': true,
+    });
+  }
+
   void selectLayer(String? layerId) {
-    if (_selectedLayerId == layerId && !_cameraSelected) return;
+    if (_selectedLayerId == layerId && !_cameraSelected && _selectedShotId == null) {
+      return;
+    }
     _selectedLayerId = layerId;
     _cameraSelected = false;
     if (layerId != null) {
+      if (_activeShotId == null) _selectedShotId = null;
       _selectedAudioTrackId = null;
       _selectedAudioClipId = null;
     }
@@ -268,6 +430,7 @@ class StudioController extends ChangeNotifier {
   void selectCamera() {
     _cameraSelected = true;
     _selectedLayerId = null;
+    if (_activeShotId == null) _selectedShotId = null;
     _selectedAudioTrackId = null;
     _selectedAudioClipId = null;
     _customTab = CustomPanelTab.properties;
@@ -279,6 +442,7 @@ class StudioController extends ChangeNotifier {
     _selectedAudioTrackId = trackId;
     _selectedAudioClipId = clipId;
     _selectedLayerId = null;
+    if (_activeShotId == null) _selectedShotId = null;
     _cameraSelected = false;
     _bumpCanvasRepaint();
     notifyListeners();
@@ -288,6 +452,7 @@ class StudioController extends ChangeNotifier {
     _selectedAudioTrackId = trackId;
     _selectedAudioClipId = null;
     _selectedLayerId = null;
+    if (_activeShotId == null) _selectedShotId = null;
     _cameraSelected = false;
     _bumpCanvasRepaint();
     notifyListeners();
@@ -349,7 +514,7 @@ class StudioController extends ChangeNotifier {
     if (_isPlaying) {
       unawaited(
         audioSyncService.sync(
-          project: project,
+          project: activeTimelineProject,
           scene: evaluatedSceneNotifier.value,
           isPlaying: true,
           forceSeek: true,
@@ -376,7 +541,7 @@ class StudioController extends ChangeNotifier {
 
   void play() {
     if (_isPlaying) return;
-    final endLimit = project.effectiveDuration;
+    final endLimit = effectiveDuration;
     if (_currentTime >= endLimit - 0.01) {
       _currentTime = 0.0;
       playheadNotifier.value = 0.0;
@@ -388,7 +553,7 @@ class StudioController extends ChangeNotifier {
 
     unawaited(
       audioSyncService.sync(
-        project: project,
+        project: activeTimelineProject,
         scene: evaluatedSceneNotifier.value,
         isPlaying: true,
         forceSeek: true,
@@ -427,7 +592,7 @@ class StudioController extends ChangeNotifier {
         : (elapsed - _lastTickerElapsed!).inMicroseconds / 1000000.0;
     _lastTickerElapsed = elapsed;
 
-    final endLimit = project.effectiveDuration;
+    final endLimit = effectiveDuration;
     var nextTime = _currentTime + dt.clamp(0.0, 0.08);
     var looped = false;
     if (nextTime >= endLimit) {
@@ -454,7 +619,7 @@ class StudioController extends ChangeNotifier {
       _lastAudioSyncWall = now;
       unawaited(
         audioSyncService.sync(
-          project: project,
+          project: activeTimelineProject,
           scene: evaluatedSceneNotifier.value,
           isPlaying: _isPlaying,
           forceSeek: looped,
@@ -545,8 +710,7 @@ class StudioController extends ChangeNotifier {
       );
     }
 
-    final remainingDur =
-        (project.effectiveDuration - _currentTime).clamp(2.5, 30.0);
+    final remainingDur = (effectiveDuration - _currentTime).clamp(2.5, 30.0);
     final fitted = PathFitter.fitStylusStroke(
       samples,
       startTime: _currentTime,
@@ -591,7 +755,7 @@ class StudioController extends ChangeNotifier {
     bool recordUndo = true,
     bool lightweight = false,
   }) {
-    final layer = project.findLayer(layerId);
+    final layer = activeTimelineProject.findLayer(layerId);
     if (layer == null || layer.locked) return;
     final hasTrack = (layer.tracks[prop]?.isNotEmpty ?? false);
     if (_autoKeyframe || hasTrack) {
@@ -628,7 +792,7 @@ class StudioController extends ChangeNotifier {
   }) {
     final start = (startTime ?? _currentTime).clamp(0.0, double.infinity);
     final dur = spanDuration ??
-        (start < 0.05 ? project.effectiveDuration.clamp(5.0, 30.0) : 5.0);
+        (start < 0.05 ? effectiveDuration.clamp(4.0, 30.0) : 4.0);
     final res = dispatch(
       'add_layer',
       {
@@ -652,11 +816,11 @@ class StudioController extends ChangeNotifier {
 
   void createEmptyGroupLayer({String? name}) {
     final start = _currentTime;
-    final dur = start < 0.05 ? project.effectiveDuration.clamp(5.0, 30.0) : 5.0;
+    final dur = start < 0.05 ? effectiveDuration.clamp(4.0, 30.0) : 4.0;
     final res = dispatch(
       'add_layer',
       {
-        'name': name ?? 'مجموعة أب ${project.layers.length + 1}',
+        'name': name ?? 'مجموعة أب ${activeLayers.length + 1}',
         'isGroup': true,
         'z': 0.0,
         'startTime': start,
@@ -685,7 +849,7 @@ class StudioController extends ChangeNotifier {
   }) {
     String? trackId = targetTrackId ??
         _selectedAudioTrackId ??
-        (project.audioTracks.isNotEmpty ? project.audioTracks.first.id : null);
+        (activeAudioTracks.isNotEmpty ? activeAudioTracks.first.id : null);
     if (trackId == null) {
       final created = dispatch(
         'add_audio_track',
@@ -802,6 +966,9 @@ class StudioController extends ChangeNotifier {
   Future<void> createAndOpenProject(ParadoxProject template) async {
     pause();
     _currentFilePath = null;
+    _activeShotId = null;
+    _selectedShotId = null;
+    commandEngine.activeShotId = null;
     dispatch('load_project', {'project': template.toJson()}, recordUndo: false);
     _selectDefaultLayerFor(project);
     _currentTime = 0.0;
@@ -867,6 +1034,9 @@ class StudioController extends ChangeNotifier {
     final newId = 'proj_${DateTime.now().millisecondsSinceEpoch}';
     final copy = project.copyWith(id: newId, name: trimmed);
     _currentFilePath = null;
+    _activeShotId = null;
+    _selectedShotId = null;
+    commandEngine.activeShotId = null;
     dispatch('load_project', {'project': copy.toJson()}, recordUndo: false);
     return saveCurrentProject(generateThumbnail: true);
   }
@@ -885,6 +1055,9 @@ class StudioController extends ChangeNotifier {
       pause();
       final loaded = await storageService.loadProjectFromFile(filePath);
       _currentFilePath = filePath;
+      _activeShotId = null;
+      _selectedShotId = null;
+      commandEngine.activeShotId = null;
       dispatch('load_project', {'project': loaded.toJson()}, recordUndo: false);
       _selectDefaultLayerFor(project);
       _currentTime = 0.0;
@@ -908,6 +1081,9 @@ class StudioController extends ChangeNotifier {
       if (picked == null) return false;
       pause();
       _currentFilePath = null;
+      _activeShotId = null;
+      _selectedShotId = null;
+      commandEngine.activeShotId = null;
       dispatch('load_project', {'project': picked.project.toJson()}, recordUndo: false);
       _selectDefaultLayerFor(project);
       _currentTime = 0.0;
@@ -985,10 +1161,124 @@ class StudioController extends ChangeNotifier {
     }
   }
 
+  void captureUndoSnapshot() {
+    commandEngine.pushUndoSnapshot();
+  }
+
+  void centerSelectedLayer() {
+    final layer = selectedLayer;
+    if (layer == null || layer.locked) return;
+    captureUndoSnapshot();
+    setLayerPropertyValue(
+      layer.id,
+      AnimProperty.x,
+      0.0,
+      recordUndo: false,
+      lightweight: true,
+    );
+    setLayerPropertyValue(
+      layer.id,
+      AnimProperty.y,
+      0.0,
+      recordUndo: false,
+      lightweight: true,
+    );
+    setStatusMessage('تم توسيط «${layer.name}»');
+  }
+
+  void resetSelectedTransform() {
+    if (cameraSelected) {
+      dispatch('update_camera', {
+        'x': 0.0,
+        'y': 0.0,
+        'z': 0.0,
+        'zoom': 1.0,
+        'focalLength': 900.0,
+        'rotX': 0.0,
+        'rotY': 0.0,
+        'rotZ': 0.0,
+      });
+      return;
+    }
+    final layer = selectedLayer;
+    if (layer == null || layer.locked) return;
+    captureUndoSnapshot();
+    setLayerPropertyValue(layer.id, AnimProperty.x, 0.0, recordUndo: false, lightweight: true);
+    setLayerPropertyValue(layer.id, AnimProperty.y, 0.0, recordUndo: false, lightweight: true);
+    setLayerPropertyValue(layer.id, AnimProperty.z, 40.0, recordUndo: false, lightweight: true);
+    setLayerPropertyValue(layer.id, AnimProperty.scaleX, 1.0, recordUndo: false, lightweight: true);
+    setLayerPropertyValue(layer.id, AnimProperty.scaleY, 1.0, recordUndo: false, lightweight: true);
+    setLayerPropertyValue(layer.id, AnimProperty.rotX, 0.0, recordUndo: false, lightweight: true);
+    setLayerPropertyValue(layer.id, AnimProperty.rotY, 0.0, recordUndo: false, lightweight: true);
+    setLayerPropertyValue(layer.id, AnimProperty.rotZ, 0.0, recordUndo: false, lightweight: true);
+    setLayerPropertyValue(layer.id, AnimProperty.opacity, 1.0, recordUndo: false, lightweight: true);
+    setStatusMessage('تمت إعادة ضبط تحويلات «${layer.name}»');
+  }
+
+  void trimSelectedToPlayhead() {
+    final layer = selectedLayer;
+    if (layer != null && !layer.locked) {
+      if (_currentTime > layer.startTime + 0.3) {
+        dispatch('update_layer', {
+          'layerId': layer.id,
+          'endTime': _currentTime,
+        });
+      } else {
+        setStatusMessage('ضع المؤشر الزمني بعد بداية الطبقة لقص نهايتها');
+      }
+      return;
+    }
+
+    final trackId = _selectedAudioTrackId;
+    final clipId = _selectedAudioClipId;
+    if (trackId != null && clipId != null) {
+      final track = activeTimelineProject.findAudioTrack(trackId);
+      if (track == null || track.locked) return;
+      for (final clip in track.clips) {
+        if (clip.id == clipId) {
+          if (_currentTime > clip.startTime + 0.25) {
+            dispatch('update_audio_clip', {
+              'trackId': trackId,
+              'clipId': clipId,
+              'duration': _currentTime - clip.startTime,
+            });
+          } else {
+            setStatusMessage('ضع المؤشر الزمني بعد بداية المقطع لقص مدته');
+          }
+          return;
+        }
+      }
+    }
+
+    final shot = selectedShot;
+    if (!isInsideShot && shot != null && !shot.locked) {
+      if (_currentTime > shot.startTime + 0.25) {
+        dispatch('update_shot', {
+          'shotId': shot.id,
+          'duration': _currentTime - shot.startTime,
+        });
+      } else {
+        setStatusMessage('ضع المؤشر الزمني بعد بداية اللقطة لقص مدتها');
+      }
+    }
+  }
+
+  Future<void> togglePreviewAudioAsset(MediaAsset asset) async {
+    if (_previewingAudioAssetId == asset.id) {
+      _previewingAudioAssetId = null;
+      notifyListeners();
+      await audioSyncService.stopPreview();
+    } else {
+      _previewingAudioAssetId = asset.id;
+      notifyListeners();
+      await audioSyncService.previewAsset(asset);
+    }
+  }
+
   Future<String?> exportCurrentFramePng() async {
     try {
       final path = await exporterService.exportSingleFrame(
-        project: project,
+        project: activeTimelineProject,
         timeSeconds: _currentTime,
         imageCache: imageCache,
       );
@@ -1003,44 +1293,61 @@ class StudioController extends ChangeNotifier {
   }
 
   Future<VideoExportResult?> exportMp4Video(
-    VideoExportSettings settings,
-  ) async {
+    VideoExportSettings settings, {
+    bool exportActiveShotOnly = false,
+  }) async {
     if (_isExporting) return null;
     pause();
     _isExporting = true;
     _cancelExportRequested = false;
-    _exportDoneFrames = 0;
+    final targetProj = (exportActiveShotOnly && activeShot != null)
+        ? activeShot!.toSubProject(project)
+        : project;
     final start = settings.startSeconds ?? 0.0;
-    final end = settings.endSeconds ?? project.effectiveDuration;
+    final end = settings.endSeconds ?? targetProj.effectiveDuration;
     final dur = (end - start).clamp(0.5, 36000.0);
-    _exportTotalFrames = (dur * settings.fps).ceil();
-    _exportPhaseLabel = 'تهيئة تصدير الفيديو...';
+    final estTotal = (dur * settings.fps).ceil();
+    final dims = settings.resolveDimensions(targetProj);
+    exportProgressNotifier.value = ExportProgress(
+      doneFrames: 0,
+      totalFrames: estTotal,
+      phaseAr: 'تهيئة تصدير الفيديو المتعدد...',
+      activeWorkers: settings.resolveWorkerCount(dims.width, dims.height),
+    );
     notifyListeners();
 
     try {
       final result = await videoExporterService.exportMp4Video(
-        project: project,
+        project: targetProj,
         imageCache: imageCache,
         settings: settings,
-        onProgress: (done, total, phase) {
-          _exportDoneFrames = done;
-          _exportTotalFrames = total;
-          _exportPhaseLabel = phase;
-          notifyListeners();
+        onDetailedProgress: (progress) {
+          exportProgressNotifier.value = progress;
         },
         isCancelled: () => _cancelExportRequested,
       );
       final sizeMb = (result.fileSizeBytes / (1024 * 1024)).toStringAsFixed(1);
+      final fpsStr = result.averageFps > 0.1
+          ? ' • ${result.averageFps.toStringAsFixed(0)} إطار/ث'
+          : '';
+      final audioTag = !settings.includeAudio
+          ? ' • بدون صوت'
+          : (result.audioIncluded
+              ? ' • مع الصوت AAC (${result.audioClipsCount})'
+              : (result.audioWarning != null
+                  ? ' • تنبيه صوت: ${result.audioWarning}'
+                  : ' • بدون صوت (لا توجد مقاطع نشطة)'));
+
       _statusBanner = result.galleryUri != null
-          ? 'تم تصدير الفيديو MP4 ($sizeMb MB) وحفظه في المعرض (Movies/Paradox)'
-          : 'تم تصدير الفيديو MP4 ($sizeMb MB) في ${result.outputPath}';
+          ? 'تم تصدير MP4 ($sizeMb MB$fpsStr$audioTag) إلى المعرض Movies/Paradox'
+          : 'تم تصدير MP4 ($sizeMb MB$fpsStr$audioTag) في ${result.outputPath}';
       return result;
     } catch (e) {
       _statusBanner = 'تعذر تصدير الفيديو MP4: $e';
       return null;
     } finally {
       _isExporting = false;
-      _exportPhaseLabel = '';
+      exportProgressNotifier.value = const ExportProgress();
       notifyListeners();
     }
   }
@@ -1053,10 +1360,14 @@ class StudioController extends ChangeNotifier {
     pause();
     _isExporting = true;
     _cancelExportRequested = false;
-    _exportDoneFrames = 0;
-    _exportTotalFrames =
+    final estTotal =
         (project.effectiveDuration * (fps ?? project.fps)).ceil();
-    _exportPhaseLabel = 'تصدير إطارات PNG...';
+    exportProgressNotifier.value = ExportProgress(
+      doneFrames: 0,
+      totalFrames: estTotal,
+      phaseAr: 'تصدير إطارات PNG المتعدد...',
+      activeWorkers: 4,
+    );
     notifyListeners();
 
     try {
@@ -1066,9 +1377,12 @@ class StudioController extends ChangeNotifier {
         overrideFps: fps,
         resolutionScale: resolutionScale,
         onProgress: (done, total) {
-          _exportDoneFrames = done;
-          _exportTotalFrames = total;
-          notifyListeners();
+          exportProgressNotifier.value = ExportProgress(
+            doneFrames: done,
+            totalFrames: total,
+            phaseAr: 'تصدير إطارات PNG...',
+            activeWorkers: 4,
+          );
         },
         isCancelled: () => _cancelExportRequested,
       );
@@ -1080,7 +1394,7 @@ class StudioController extends ChangeNotifier {
       return null;
     } finally {
       _isExporting = false;
-      _exportPhaseLabel = '';
+      exportProgressNotifier.value = const ExportProgress();
       notifyListeners();
     }
   }
@@ -1092,8 +1406,17 @@ class StudioController extends ChangeNotifier {
   // --- Internal Callbacks ---
 
   void _handleProjectChanged(ParadoxProject next, int version) {
-    if (_selectedLayerId != null && next.findLayer(_selectedLayerId!) == null) {
-      _selectedLayerId = next.layers.isNotEmpty ? next.layers.last.id : null;
+    if (_activeShotId != null && next.findShot(_activeShotId!) == null) {
+      _activeShotId = null;
+      commandEngine.activeShotId = null;
+    }
+    if (_selectedShotId != null && next.findShot(_selectedShotId!) == null) {
+      _selectedShotId = null;
+    }
+    final scopeProj = activeTimelineProject;
+    if (_selectedLayerId != null && scopeProj.findLayer(_selectedLayerId!) == null) {
+      _selectedLayerId =
+          scopeProj.layers.isNotEmpty ? scopeProj.layers.last.id : null;
     }
     _hasUnsavedChanges = true;
     _recomputeEvaluatedScene();
@@ -1101,7 +1424,9 @@ class StudioController extends ChangeNotifier {
     aiServer.broadcastStateEvent('project_updated', {
       'projectId': next.id,
       'stateVersion': version,
-      'layerCount': next.layers.length,
+      'shotCount': next.shots.length,
+      'activeShotId': _activeShotId,
+      'layerCount': next.totalLayerCount,
       'audioTrackCount': next.audioTracks.length,
     });
     cloudBridge.notifyProjectChanged(next.name);
@@ -1121,9 +1446,12 @@ class StudioController extends ChangeNotifier {
   void _handleSelectionCommand({
     String? layerId,
     String? trackId,
+    String? shotId,
     bool? selectCamera,
   }) {
-    if (selectCamera == true) {
+    if (shotId != null && _activeShotId == null) {
+      selectShot(shotId);
+    } else if (selectCamera == true) {
       this.selectCamera();
     } else if (layerId != null) {
       selectLayer(layerId);
@@ -1132,8 +1460,20 @@ class StudioController extends ChangeNotifier {
     }
   }
 
+  void _handleShotNavigationCommand({
+    String? enterShotId,
+    bool exitToMaster = false,
+  }) {
+    if (exitToMaster) {
+      exitShot();
+    } else if (enterShotId != null) {
+      enterShot(enterShotId);
+    }
+  }
+
   void _recomputeEvaluatedScene() {
-    evaluatedSceneNotifier.value = SceneEvaluator.evaluate(project, _currentTime);
+    evaluatedSceneNotifier.value =
+        SceneEvaluator.evaluate(activeTimelineProject, _currentTime);
     _bumpCanvasRepaint();
   }
 
@@ -1149,6 +1489,7 @@ class StudioController extends ChangeNotifier {
     evaluatedSceneNotifier.dispose();
     isPlayingNotifier.dispose();
     canvasRepaintNotifier.dispose();
+    exportProgressNotifier.dispose();
     unawaited(cloudBridge.dispose());
     unawaited(aiServer.stop());
     unawaited(audioSyncService.dispose());

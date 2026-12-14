@@ -2,13 +2,16 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme/paradox_theme.dart';
 
-/// Calm monochrome stylus-friendly numeric scrub field.
+/// Calm monochrome stylus- and touch-friendly numeric scrub field.
 class NumericScrubField extends StatefulWidget {
   const NumericScrubField({
     super.key,
     required this.label,
     required this.value,
     required this.onChanged,
+    this.onScrubStart,
+    this.onScrubEnd,
+    this.resetValue,
     this.min = -4000.0,
     this.max = 4000.0,
     this.step = 1.0,
@@ -22,6 +25,9 @@ class NumericScrubField extends StatefulWidget {
   final String label;
   final double value;
   final ValueChanged<double> onChanged;
+  final VoidCallback? onScrubStart;
+  final VoidCallback? onScrubEnd;
+  final double? resetValue;
   final double min;
   final double max;
   final double step;
@@ -62,6 +68,11 @@ class _NumericScrubFieldState extends State<NumericScrubField> {
               Navigator.of(ctx).pop(double.tryParse(raw.trim())),
         ),
         actions: [
+          if (widget.resetValue != null)
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(widget.resetValue),
+              child: const Text('إعادة ضبط'),
+            ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
             child: const Text('إلغاء'),
@@ -76,7 +87,9 @@ class _NumericScrubFieldState extends State<NumericScrubField> {
     );
     controller.dispose();
     if (result != null) {
+      widget.onScrubStart?.call();
       widget.onChanged(result.clamp(widget.min, widget.max));
+      widget.onScrubEnd?.call();
     }
   }
 
@@ -84,22 +97,37 @@ class _NumericScrubFieldState extends State<NumericScrubField> {
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: _openExactDialog,
-      onHorizontalDragStart: (_) => setState(() => _scrubbing = true),
+      onDoubleTap: widget.resetValue == null
+          ? null
+          : () {
+              widget.onScrubStart?.call();
+              widget.onChanged(
+                widget.resetValue!.clamp(widget.min, widget.max),
+              );
+              widget.onScrubEnd?.call();
+            },
+      onHorizontalDragStart: (_) {
+        widget.onScrubStart?.call();
+        setState(() => _scrubbing = true);
+      },
       onHorizontalDragUpdate: (details) {
         final next = (widget.value + details.delta.dx * widget.step)
             .clamp(widget.min, widget.max);
         widget.onChanged(next);
       },
-      onHorizontalDragEnd: (_) => setState(() => _scrubbing = false),
+      onHorizontalDragEnd: (_) {
+        setState(() => _scrubbing = false);
+        widget.onScrubEnd?.call();
+      },
       child: Container(
-        height: 34,
-        padding: const EdgeInsets.symmetric(horizontal: 9),
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 7),
         decoration: BoxDecoration(
           color: _scrubbing ? ParadoxColors.bgInteractive : ParadoxColors.bgDeep,
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
             color: _scrubbing
-                ? ParadoxColors.borderStrong
+                ? ParadoxColors.accentPrimary
                 : ParadoxColors.borderSubtle,
           ),
         ),
@@ -111,29 +139,37 @@ class _NumericScrubFieldState extends State<NumericScrubField> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  fontSize: 11,
+                  fontSize: 10.5,
                   color: ParadoxColors.textSecondary,
                   letterSpacing: 0,
                 ),
               ),
             ),
-            Text(
-              '${widget.value.toStringAsFixed(widget.decimals)}${widget.suffix}',
-              textDirection: TextDirection.ltr,
-              style: const TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
-                color: ParadoxColors.textPrimary,
-                fontFeatures: [FontFeature.tabularFigures()],
+            const SizedBox(width: 4),
+            Flexible(
+              fit: FlexFit.loose,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '${widget.value.toStringAsFixed(widget.decimals)}${widget.suffix}',
+                  textDirection: TextDirection.ltr,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: ParadoxColors.textPrimary,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
               ),
             ),
             if (widget.onKeyframeTap != null) ...[
-              const SizedBox(width: 6),
+              const SizedBox(width: 3),
               InkWell(
                 onTap: widget.onKeyframeTap,
-                borderRadius: BorderRadius.circular(4),
+                borderRadius: BorderRadius.circular(5),
                 child: Padding(
-                  padding: const EdgeInsets.all(2),
+                  padding: const EdgeInsets.all(3),
                   child: Icon(
                     Icons.diamond_rounded,
                     size: 12,

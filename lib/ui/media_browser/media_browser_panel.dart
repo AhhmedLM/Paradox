@@ -99,7 +99,7 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
                       Navigator.of(ctx).pop();
                       _studio.dispatch('add_audio_track', {
                         'name':
-                            'مسار صوتي ${_studio.project.audioTracks.length + 1}',
+                            'مسار صوتي ${_studio.activeAudioTracks.length + 1}',
                       });
                     },
                   ),
@@ -234,7 +234,7 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
       child: Column(
         children: [
           Container(
-            height: 36,
+            height: 38,
             padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: const BoxDecoration(
               color: ParadoxColors.bgElevated,
@@ -446,6 +446,22 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
                         ),
                       ),
                     ),
+                    Positioned(
+                      bottom: 4,
+                      right: 4,
+                      child: Container(
+                        padding: const EdgeInsets.all(2),
+                        decoration: BoxDecoration(
+                          color: ParadoxColors.bgBlack.withValues(alpha: 0.75),
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: const Icon(
+                          Icons.add_rounded,
+                          size: 13,
+                          color: ParadoxColors.textPrimary,
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -514,12 +530,17 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
   }
 
   Widget _buildAudioCard(MediaAsset asset) {
+    final isPreviewing = _studio.previewingAudioAssetId == asset.id;
     return Container(
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
         color: ParadoxColors.bgElevated,
         borderRadius: BorderRadius.circular(9),
-        border: Border.all(color: ParadoxColors.borderSubtle),
+        border: Border.all(
+          color: isPreviewing
+              ? ParadoxColors.accentCyan
+              : ParadoxColors.borderSubtle,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -579,26 +600,33 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
             children: [
               Expanded(
                 child: InkWell(
-                  onTap: () => _studio.audioSyncService.previewAsset(asset),
+                  onTap: () => _studio.togglePreviewAudioAsset(asset),
                   borderRadius: BorderRadius.circular(6),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    padding: const EdgeInsets.symmetric(vertical: 5),
                     decoration: BoxDecoration(
-                      color: ParadoxColors.bgInteractive,
+                      color: isPreviewing
+                          ? ParadoxColors.bgHover
+                          : ParadoxColors.bgInteractive,
                       borderRadius: BorderRadius.circular(6),
                     ),
-                    child: const Row(
+                    child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Icon(
-                          Icons.play_arrow_rounded,
-                          size: 13,
+                          isPreviewing
+                              ? Icons.stop_rounded
+                              : Icons.play_arrow_rounded,
+                          size: 14,
                           color: ParadoxColors.textPrimary,
                         ),
-                        SizedBox(width: 3),
+                        const SizedBox(width: 3),
                         Text(
-                          'معاينة',
-                          style: TextStyle(fontSize: 10.5, letterSpacing: 0),
+                          isPreviewing ? 'إيقاف' : 'معاينة',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            letterSpacing: 0,
+                          ),
                         ),
                       ],
                     ),
@@ -611,7 +639,7 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
                   onTap: () => _studio.addAudioAssetToTimeline(asset),
                   borderRadius: BorderRadius.circular(6),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    padding: const EdgeInsets.symmetric(vertical: 5),
                     decoration: BoxDecoration(
                       color: ParadoxColors.bgHover,
                       borderRadius: BorderRadius.circular(6),
@@ -621,7 +649,7 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
                       children: [
                         Icon(
                           Icons.add_rounded,
-                          size: 13,
+                          size: 14,
                           color: ParadoxColors.textPrimary,
                         ),
                         SizedBox(width: 3),
@@ -647,11 +675,109 @@ class _MediaBrowserPanelState extends State<MediaBrowserPanel> {
   }
 
   Widget _buildLayersAndFiles() {
+    final activeShot = _studio.activeShot;
+    final shots = _studio.project.shots;
     // Reorderable list of layers (displayed top-to-bottom reversed vs model order)
-    final reversedLayers = _studio.project.layers.reversed.toList();
+    final reversedLayers = _studio.activeLayers.reversed.toList();
 
     return Column(
       children: [
+        if (activeShot != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
+            child: InkWell(
+              onTap: _studio.exitShot,
+              borderRadius: BorderRadius.circular(8),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Color(activeShot.accentColorValue).withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: Color(activeShot.accentColorValue).withValues(alpha: 0.6),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.chevron_right_rounded,
+                      size: 16,
+                      color: ParadoxColors.textPrimary,
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        'داخل: ${activeShot.name}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: ParadoxColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    const Text(
+                      'عودة',
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: ParadoxColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          )
+        else if (shots.isNotEmpty)
+          SizedBox(
+            height: 32,
+            child: ListView.builder(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+              itemCount: shots.length,
+              itemBuilder: (_, idx) {
+                final s = shots[idx];
+                final sel = _studio.selectedShotId == s.id;
+                final acc = Color(s.accentColorValue);
+                return Padding(
+                  padding: const EdgeInsets.only(left: 5),
+                  child: InkWell(
+                    onTap: () => _studio.enterShot(s.id),
+                    borderRadius: BorderRadius.circular(7),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      decoration: BoxDecoration(
+                        color: sel
+                            ? acc.withValues(alpha: 0.24)
+                            : ParadoxColors.bgElevated,
+                        borderRadius: BorderRadius.circular(7),
+                        border: Border.all(
+                          color: sel ? acc : ParadoxColors.borderSubtle,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.movie_filter_outlined, size: 12, color: acc),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${s.name} (${s.layers.length})',
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: ParadoxColors.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+
         Padding(
           padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
           child: Row(

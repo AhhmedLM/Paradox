@@ -7,6 +7,7 @@ import 'camera_25d.dart';
 import 'keyframe.dart';
 import 'layer_node.dart';
 import 'media_asset.dart';
+import 'shot_clip.dart';
 
 /// Root declarative `.paradox` project model.
 ///
@@ -27,6 +28,7 @@ class ParadoxProject {
     this.assets = const [],
     this.layers = const [],
     this.audioTracks = const [],
+    this.shots = const [],
     this.camera = const Camera25D(),
     this.metadata = const {},
   });
@@ -43,16 +45,20 @@ class ParadoxProject {
   final List<MediaAsset> assets;
   final List<ImageLayer> layers;
   final List<AudioTrack> audioTracks;
+  final List<ShotClip> shots;
   final Camera25D camera;
   final Map<String, dynamic> metadata;
 
   /// Dynamic project duration automatically determined by the furthest clip,
-  /// image layer span, audio clip, camera keyframe, or motion path node.
+  /// shot, image layer span, audio clip, camera keyframe, or motion path node.
   ///
   /// There is no fixed ceiling — placing or extending any clip automatically
   /// expands the video length.
   double get effectiveDuration {
     var maxEnd = 0.0;
+    for (final shot in shots) {
+      if (shot.endTime > maxEnd) maxEnd = shot.endTime;
+    }
     for (final layer in layers) {
       if (layer.endTime > maxEnd) maxEnd = layer.endTime;
       for (final track in layer.tracks.values) {
@@ -79,6 +85,9 @@ class ParadoxProject {
 
   int get totalFrames => (effectiveDuration * fps).ceil();
 
+  int get totalLayerCount =>
+      layers.length + shots.fold<int>(0, (sum, s) => sum + s.layers.length);
+
   MediaAsset? findAsset(String assetId) {
     for (final a in assets) {
       if (a.id == assetId) return a;
@@ -100,6 +109,13 @@ class ParadoxProject {
     return null;
   }
 
+  ShotClip? findShot(String shotId) {
+    for (final s in shots) {
+      if (s.id == shotId) return s;
+    }
+    return null;
+  }
+
   ParadoxProject copyWith({
     String? schemaVersion,
     String? id,
@@ -113,6 +129,7 @@ class ParadoxProject {
     List<MediaAsset>? assets,
     List<ImageLayer>? layers,
     List<AudioTrack>? audioTracks,
+    List<ShotClip>? shots,
     Camera25D? camera,
     Map<String, dynamic>? metadata,
   }) {
@@ -129,6 +146,7 @@ class ParadoxProject {
       assets: assets ?? this.assets,
       layers: layers ?? this.layers,
       audioTracks: audioTracks ?? this.audioTracks,
+      shots: shots ?? this.shots,
       camera: camera ?? this.camera,
       metadata: metadata ?? this.metadata,
     );
@@ -152,6 +170,7 @@ class ParadoxProject {
             .toList(),
         'layers': layers.map((l) => l.toJson()).toList(),
         'audioTracks': audioTracks.map((t) => t.toJson()).toList(),
+        if (shots.isNotEmpty) 'shots': shots.map((s) => s.toJson()).toList(),
         if (metadata.isNotEmpty) 'metadata': metadata,
       };
 
@@ -190,6 +209,11 @@ class ParadoxProject {
       audioTracks: (json['audioTracks'] as List<dynamic>?)
               ?.whereType<Map<String, dynamic>>()
               .map(AudioTrack.fromJson)
+              .toList() ??
+          const [],
+      shots: (json['shots'] as List<dynamic>?)
+              ?.whereType<Map<String, dynamic>>()
+              .map(ShotClip.fromJson)
               .toList() ??
           const [],
       metadata: (json['metadata'] as Map<String, dynamic>?) ?? const {},
@@ -758,6 +782,308 @@ class ParadoxProject {
           colorValue: 0xFFA3B1C2,
         ),
       ],
+    );
+  }
+
+  /// Creates a 2-shot story project demonstrating nested Shot timelines
+  /// (each Shot encapsulates its own layers, animated camera, and audio tracks).
+  factory ParadoxProject.createMultiShotStoryTemplate({
+    String? id,
+    String name = 'قصة متعددة اللقطات',
+  }) {
+    final synthWave = List<double>.generate(
+      64,
+      (i) => (0.28 + 0.45 * (i % 7) / 6.0).clamp(0.15, 0.92),
+    );
+    final pulseWave = List<double>.generate(
+      48,
+      (i) => (i % 6 == 0 ? 0.9 : 0.25),
+    );
+
+    return ParadoxProject(
+      id: id ?? 'proj_shots_${DateTime.now().millisecondsSinceEpoch}',
+      name: name,
+      description: 'قصة بمشهدين منفصلين: لكل لقطة طبقاتها وكاميرتها وتايم لاين خاص بها',
+      stageWidth: 1280,
+      stageHeight: 720,
+      fps: 30,
+      duration: 8.0,
+      backgroundColorValue: 0xFF070A12,
+      assets: [
+        const MediaAsset(
+          id: 'ms_sky',
+          name: 'سماء السديم',
+          type: MediaAssetType.image,
+          proceduralPreset: 'nebula_sky',
+          width: 1440,
+          height: 840,
+        ),
+        const MediaAsset(
+          id: 'ms_moon',
+          name: 'القمر المتوهج',
+          type: MediaAssetType.image,
+          proceduralPreset: 'glowing_moon',
+          width: 320,
+          height: 320,
+        ),
+        const MediaAsset(
+          id: 'ms_mountains',
+          name: 'جبال بعيدة',
+          type: MediaAssetType.image,
+          proceduralPreset: 'distant_mountains',
+          width: 1520,
+          height: 520,
+        ),
+        const MediaAsset(
+          id: 'ms_arch',
+          name: 'بوابة هندسية',
+          type: MediaAssetType.image,
+          proceduralPreset: 'geometric_arch',
+          width: 480,
+          height: 520,
+        ),
+        const MediaAsset(
+          id: 'ms_glider',
+          name: 'طائرة مضيئة',
+          type: MediaAssetType.image,
+          proceduralPreset: 'luminous_glider',
+          width: 240,
+          height: 150,
+        ),
+        const MediaAsset(
+          id: 'ms_crystal',
+          name: 'بلورة طاقة',
+          type: MediaAssetType.image,
+          proceduralPreset: 'floating_crystal',
+          width: 220,
+          height: 260,
+        ),
+        MediaAsset(
+          id: 'ms_ambient',
+          name: 'موسيقى الخلفية الرئيسية',
+          type: MediaAssetType.audio,
+          proceduralPreset: 'ambient_pad_wav',
+          durationSeconds: 8.0,
+          waveformPeaks: synthWave,
+        ),
+        MediaAsset(
+          id: 'ms_pulse',
+          name: 'إيقاع اللقطة الأولى',
+          type: MediaAssetType.audio,
+          proceduralPreset: 'cinematic_pulse_wav',
+          durationSeconds: 3.5,
+          waveformPeaks: pulseWave,
+        ),
+      ],
+      audioTracks: const [
+        AudioTrack(
+          id: 'ms_master_music',
+          name: 'الموسيقى الرئيسية',
+          volume: 0.75,
+          colorValue: 0xFF22D3EE,
+          clips: [
+            AudioClip(
+              id: 'ms_master_clip_1',
+              assetId: 'ms_ambient',
+              name: 'موسيقى الخلفية الرئيسية',
+              startTime: 0.0,
+              duration: 8.0,
+              fadeIn: 0.5,
+              fadeOut: 0.7,
+            ),
+          ],
+        ),
+      ],
+      shots: [
+        ShotClip(
+          id: 'shot_1',
+          name: 'اللقطة 1: الافتتاح السماوي',
+          startTime: 0.0,
+          duration: 4.0,
+          accentColorValue: 0xFF06B6D4,
+          backgroundColorValue: 0xFF090D18,
+          camera: const Camera25D(
+            focalLength: 880,
+            tracks: {
+              CameraProperty.x: [
+                ScalarKeyframe(
+                  id: 's1_cx0',
+                  time: 0.0,
+                  value: -70,
+                  easing: CubicBezierEasing.cinematic,
+                ),
+                ScalarKeyframe(
+                  id: 's1_cx1',
+                  time: 4.0,
+                  value: 60,
+                  easing: CubicBezierEasing.cinematic,
+                ),
+              ],
+              CameraProperty.zoom: [
+                ScalarKeyframe(id: 's1_cz0', time: 0.0, value: 0.96),
+                ScalarKeyframe(id: 's1_cz1', time: 4.0, value: 1.08),
+              ],
+            },
+          ),
+          layers: const [
+            ImageLayer(
+              id: 's1_sky',
+              name: 'السماء العميقة',
+              assetId: 'ms_sky',
+              width: 1460,
+              height: 840,
+              startTime: 0.0,
+              endTime: 4.0,
+              accentColorValue: 0xFF38BDF8,
+              baseTransform: Transform25D(x: 0, y: 0, z: -380),
+            ),
+            ImageLayer(
+              id: 's1_moon',
+              name: 'القمر',
+              assetId: 'ms_moon',
+              width: 280,
+              height: 280,
+              startTime: 0.0,
+              endTime: 4.0,
+              accentColorValue: 0xFFF59E0B,
+              baseTransform: Transform25D(x: -160, y: -120, z: -220),
+            ),
+            ImageLayer(
+              id: 's1_mountains',
+              name: 'الجبال البعيدة',
+              assetId: 'ms_mountains',
+              width: 1520,
+              height: 500,
+              startTime: 0.0,
+              endTime: 4.0,
+              accentColorValue: 0xFF06B6D4,
+              baseTransform: Transform25D(x: 0, y: 150, z: -90),
+            ),
+          ],
+          audioTracks: const [
+            AudioTrack(
+              id: 's1_sfx_track',
+              name: 'مؤثرات اللقطة 1',
+              volume: 0.85,
+              colorValue: 0xFF06B6D4,
+              clips: [
+                AudioClip(
+                  id: 's1_pulse_clip',
+                  assetId: 'ms_pulse',
+                  name: 'إيقاع اللقطة الأولى',
+                  startTime: 0.4,
+                  duration: 3.2,
+                  fadeIn: 0.2,
+                  fadeOut: 0.4,
+                ),
+              ],
+            ),
+          ],
+        ),
+        ShotClip(
+          id: 'shot_2',
+          name: 'اللقطة 2: رحلة البوابة',
+          startTime: 4.0,
+          duration: 4.0,
+          accentColorValue: 0xFF6366F1,
+          backgroundColorValue: 0xFF0C0A1A,
+          camera: const Camera25D(
+            focalLength: 840,
+            tracks: {
+              CameraProperty.y: [
+                ScalarKeyframe(
+                  id: 's2_cy0',
+                  time: 0.0,
+                  value: 20,
+                  easing: CubicBezierEasing.easeInOut,
+                ),
+                ScalarKeyframe(
+                  id: 's2_cy1',
+                  time: 4.0,
+                  value: -24,
+                  easing: CubicBezierEasing.easeInOut,
+                ),
+              ],
+              CameraProperty.z: [
+                ScalarKeyframe(
+                  id: 's2_cz0',
+                  time: 0.0,
+                  value: -30,
+                  easing: CubicBezierEasing.smooth,
+                ),
+                ScalarKeyframe(
+                  id: 's2_cz1',
+                  time: 4.0,
+                  value: 55,
+                  easing: CubicBezierEasing.smooth,
+                ),
+              ],
+            },
+          ),
+          layers: const [
+            ImageLayer(
+              id: 's2_arch',
+              name: 'البوابة الهندسية',
+              assetId: 'ms_arch',
+              width: 460,
+              height: 500,
+              startTime: 0.0,
+              endTime: 4.0,
+              accentColorValue: 0xFF8B5CF6,
+              baseTransform: Transform25D(x: 0, y: 30, z: -60),
+            ),
+            ImageLayer(
+              id: 's2_glider',
+              name: 'الطائرة المضيئة',
+              assetId: 'ms_glider',
+              width: 210,
+              height: 130,
+              startTime: 0.0,
+              endTime: 4.0,
+              accentColorValue: 0xFF6366F1,
+              orientToPath: true,
+              baseTransform: Transform25D(x: -220, y: 20, z: 70),
+              motionPath: [
+                MotionPathNode(
+                  id: 's2_mp0',
+                  time: 0.0,
+                  position: Vec3(-260, 40, 60),
+                  outHandle: Vec3(-120, -40, 60),
+                ),
+                MotionPathNode(
+                  id: 's2_mp1',
+                  time: 2.0,
+                  position: Vec3(0, -45, 95),
+                  inHandle: Vec3(-80, -45, 85),
+                  outHandle: Vec3(90, -45, 105),
+                ),
+                MotionPathNode(
+                  id: 's2_mp2',
+                  time: 4.0,
+                  position: Vec3(260, 15, 70),
+                  inHandle: Vec3(140, 30, 80),
+                ),
+              ],
+            ),
+            ImageLayer(
+              id: 's2_crystal',
+              name: 'بلورة الطاقة',
+              assetId: 'ms_crystal',
+              width: 170,
+              height: 200,
+              startTime: 0.5,
+              endTime: 4.0,
+              accentColorValue: 0xFFEC4899,
+              baseTransform: Transform25D(x: 210, y: 80, z: 130),
+            ),
+          ],
+        ),
+      ],
+      metadata: const {
+        'author': 'Paradox Studio',
+        'aiReady': true,
+        'multiShotTemplate': true,
+      },
     );
   }
 }

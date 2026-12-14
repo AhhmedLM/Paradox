@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -266,7 +267,7 @@ class ProjectStorageService {
       modifiedAt: stat.modified,
       sizeBytes: stat.size,
       durationSeconds: project.duration,
-      layerCount: project.layers.length,
+      layerCount: project.totalLayerCount,
       audioTrackCount: project.audioTracks.length,
       stageWidth: project.stageWidth,
       stageHeight: project.stageHeight,
@@ -318,7 +319,7 @@ class ProjectStorageService {
                 modifiedAt: stat.modified,
                 sizeBytes: stat.size,
                 durationSeconds: proj.duration,
-                layerCount: proj.layers.length,
+                layerCount: proj.totalLayerCount,
                 audioTrackCount: proj.audioTracks.length,
                 stageWidth: proj.stageWidth,
                 stageHeight: proj.stageHeight,
@@ -401,51 +402,139 @@ class ProjectStorageService {
     return (project: project, path: filePath);
   }
 
-  /// Imports an image file from Android tablet storage and returns a ready
-  /// [MediaAsset].
+  static const MethodChannel _nativeAudioProbeChannel = MethodChannel(
+    'com.paradox.studio/video_encoder',
+  );
+
+  /// Probes duration and waveform peaks for compressed audio formats (MP3/M4A/OGG/AAC/FLAC)
+  /// via Android MediaMetadataRetriever + MediaCodec when available.
+  Future<({double? durationSeconds, List<double>? peaks})?> probeAudioFile(
+    String filePath, {
+    int bucketCount = 72,
+  }) async {
+    try {
+      final res = await _nativeAudioProbeChannel.invokeMapMethod<String, dynamic>(
+        'probeAudioFile',
+        {'filePath': filePath, 'bucketCount': bucketCount},
+      );
+      if (res == null) return null;
+      final dur = (res['durationSeconds'] as num?)?.toDouble();
+      final rawPeaks = res['peaks'] as List<dynamic>?;
+      final peaks = rawPeaks
+          ?.map((e) => ((e as num).toDouble()).clamp(0.05, 1.0))
+          .toList();
+      return (durationSeconds: dur, peaks: peaks);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Imports an image file from Android tablet storage, copies it into
+  /// `ParadoxMedia/`, and returns a ready [MediaAsset].
   Future<MediaAsset?> pickImageAsset() async {
     final picked = await FilePicker.pickFiles(
       type: FileType.image,
     );
     if (picked.isEmpty) return null;
     final file = picked.first;
-    if (file.path == null) return null;
     final id = 'img_${DateTime.now().millisecondsSinceEpoch}';
     final name = p.basenameWithoutExtension(file.name);
+
+    String? savedPath = file.path;
+    final ext = p.extension(file.name).isNotEmpty
+        ? p.extension(file.name).toLowerCase()
+        : '.png';
+
+    Uint8List? bytes;
+    try {
+      bytes = await file.readAsBytes();
+    } catch (_) {
+      if (file.path != null) {
+        final diskFile = File(file.path!);
+        if (await diskFile.exists()) {
+          bytes = await diskFile.readAsBytes();
+        }
+      }
+    }
+    if (bytes != null && bytes.isNotEmpty) {
+      savedPath = await saveMediaBytes(
+        assetId: id,
+        bytes: bytes,
+        extension: ext,
+      );
+    }
+    if (savedPath == null) return null;
+
     return MediaAsset(
       id: id,
       name: name,
       type: MediaAssetType.image,
-      filePath: file.path,
+      filePath: savedPath,
       tags: const ['مستورد'],
     );
   }
 
-  /// Imports an audio file from Android tablet storage and extracts its
-  /// waveform envelope for timeline display.
+  /// Imports an audio file from Android tablet storage, persists it into
+  /// `ParadoxMedia/`, and extracts its real duration & waveform envelope.
   Future<MediaAsset?> pickAudioAsset() async {
     final picked = await FilePicker.pickFiles(
       type: FileType.audio,
     );
     if (picked.isEmpty) return null;
     final file = picked.first;
-    if (file.path == null) return null;
-    final diskFile = File(file.path!);
-    final bytes = await diskFile.readAsBytes();
+
+    final id = 'aud_${DateTime.now().millisecondsSinceEpoch}';
+    final name = p.basenameWithoutExtension(file.name);
+    final ext = p.extension(file.name).isNotEmpty
+        ? p.extension(file.name).toLowerCase()
+        : '.wav';
+
+    Uint8List? bytes;
+    try {
+      bytes = await file.readAsBytes();
+    } catch (_) {
+      if (file.path != null) {
+        final diskFile = File(file.path!);
+        if (await diskFile.exists()) {
+          bytes = await diskFile.readAsBytes();
+        }
+      }
+    }
+    if (bytes == null || bytes.isEmpty) return null;
+
+    final savedPath = await saveMediaBytes(
+      assetId: id,
+      bytes: bytes,
+      extension: ext,
+    );
+
     final extracted = WavWaveformExtractor.extractFromBytes(
       bytes,
       bucketCount: 72,
       fallbackSeed: file.name,
     );
-    final id = 'aud_${DateTime.now().millisecondsSinceEpoch}';
-    final name = p.basenameWithoutExtension(file.name);
+
+    var durationSec = extracted.durationSeconds;
+    var peaks = extracted.peaks;
+    if (durationSec == null) {
+      final probed = await probeAudioFile(savedPath, bucketCount: 72);
+      if (probed != null) {
+        if (probed.durationSeconds != null && probed.durationSeconds! > 0.1) {
+          durationSec = probed.durationSeconds;
+        }
+        if (probed.peaks != null && probed.peaks!.isNotEmpty) {
+          peaks = probed.peaks!;
+        }
+      }
+    }
+
     return MediaAsset(
       id: id,
       name: name,
       type: MediaAssetType.audio,
-      filePath: file.path,
-      durationSeconds: extracted.durationSeconds ?? 5.0,
-      waveformPeaks: extracted.peaks,
+      filePath: savedPath,
+      durationSeconds: durationSec ?? 5.0,
+      waveformPeaks: peaks,
       tags: const ['صوت مستورد'],
     );
   }

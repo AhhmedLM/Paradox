@@ -4,24 +4,131 @@ class ParadoxCommandSchema {
 
   static const String protocolVersion = '2025-03-26';
   static const String serverName = 'paradox-25d-studio';
-  static const String serverVersion = '1.3.0';
+  static const String serverVersion = '1.4.0';
+
+  static const Map<String, dynamic> _shotIdProp = {
+    'type': 'string',
+    'description':
+        'Optional Shot ID to target that shot\'s internal timeline (defaults to the active open shot, or master scene when omitted).',
+  };
 
   /// Returns MCP-compatible tool descriptors for every Paradox command.
   static List<Map<String, dynamic>> mcpTools() => [
         _tool(
           name: 'get_project_state',
           description:
-              'Read the complete Paradox 2.5D project JSON including layers, 2.5D camera, smooth curves, assets, audio tracks, and optionally evaluated world transforms at a timestamp.',
+              'Read the complete Paradox 2.5D project JSON including shots (with internal nested timelines), layers, 2.5D camera, smooth curves, assets, audio tracks, activeShotId, and optional evaluated world transforms.',
           properties: {
             'evaluateAt': {
               'type': 'number',
               'description': 'Optional timestamp in seconds to also return evaluated 2.5D world transforms.',
             },
+            'shotId': _shotIdProp,
             'includeEmbeddedBytes': {
               'type': 'boolean',
               'description': 'Whether to include base64 embedded asset payloads (default false).',
             },
           },
+        ),
+        _tool(
+          name: 'add_shot',
+          description:
+              'Create a new self-contained Shot container on the master timeline with its own internal camera, layers, and audio timeline.',
+          properties: {
+            'id': {'type': 'string'},
+            'name': {'type': 'string'},
+            'startTime': {'type': 'number'},
+            'duration': {'type': 'number', 'minimum': 0.25},
+            'trimStart': {'type': 'number', 'minimum': 0.0},
+            'accentColor': {'type': 'integer'},
+            'backgroundColor': {'type': 'integer'},
+            'withStarterLayer': {'type': 'boolean'},
+          },
+        ),
+        _tool(
+          name: 'update_shot',
+          description:
+              'Modify a Shot\'s startTime, duration, trimStart, name, visibility, lock, accentColor, or backgroundColor.',
+          required: ['shotId'],
+          properties: {
+            'shotId': {'type': 'string'},
+            'name': {'type': 'string'},
+            'startTime': {'type': 'number'},
+            'duration': {'type': 'number'},
+            'trimStart': {'type': 'number'},
+            'visible': {'type': 'boolean'},
+            'locked': {'type': 'boolean'},
+            'accentColor': {'type': 'integer'},
+            'backgroundColor': {'type': 'integer'},
+            'clearBackground': {'type': 'boolean'},
+            'fitDurationToContent': {'type': 'boolean'},
+          },
+        ),
+        _tool(
+          name: 'delete_shot',
+          description: 'Remove a Shot and its internal timeline from the master project.',
+          required: ['shotId'],
+          properties: {
+            'shotId': {'type': 'string'},
+          },
+        ),
+        _tool(
+          name: 'duplicate_shot',
+          description:
+              'Deep-clone a Shot (including internal layers, keyframes, camera, and audio tracks) right after it or at a target startTime.',
+          required: ['shotId'],
+          properties: {
+            'shotId': {'type': 'string'},
+            'name': {'type': 'string'},
+            'startTime': {'type': 'number'},
+          },
+        ),
+        _tool(
+          name: 'reorder_shot',
+          description: 'Reorder a Shot in the project shots list and optionally chain shot startTimes sequentially.',
+          required: ['shotId', 'newIndex'],
+          properties: {
+            'shotId': {'type': 'string'},
+            'newIndex': {'type': 'integer'},
+            'autoChainTimes': {'type': 'boolean'},
+          },
+        ),
+        _tool(
+          name: 'pack_layers_into_shot',
+          description:
+              'Pack master scene layers (and optionally the master camera) into a self-contained Shot with local normalized timestamps.',
+          properties: {
+            'name': {'type': 'string'},
+            'layerIds': {
+              'type': 'array',
+              'items': {'type': 'string'},
+            },
+            'includeCamera': {'type': 'boolean'},
+            'startTime': {'type': 'number'},
+          },
+        ),
+        _tool(
+          name: 'split_shot',
+          description: 'Split a Shot at a master timeline timestamp into two sequential shots preserving internal trim offset.',
+          required: ['shotId', 'time'],
+          properties: {
+            'shotId': {'type': 'string'},
+            'time': {'type': 'number'},
+          },
+        ),
+        _tool(
+          name: 'enter_shot',
+          description:
+              'Open a Shot\'s internal timeline in the active editor session so subsequent UI/layer/camera/audio commands target that Shot.',
+          required: ['shotId'],
+          properties: {
+            'shotId': {'type': 'string'},
+          },
+        ),
+        _tool(
+          name: 'exit_shot',
+          description: 'Return from editing a Shot back to the master project timeline.',
+          properties: {},
         ),
         _tool(
           name: 'update_project',
@@ -59,12 +166,13 @@ class ParadoxCommandSchema {
         _tool(
           name: 'render_preview_frame',
           description:
-              'Render the current 2.5D Paradox stage at a given timestamp as an image (MCP ImageContent + optional Cloud Run signed URL) so you can visually inspect parallax, depth, and layout.',
+              'Render the current 2.5D Paradox stage (or a specific Shot when shotId is given) at a timestamp as a PNG image.',
           properties: {
             'time': {
               'type': 'number',
               'description': 'Timestamp in seconds (defaults to current playhead).',
             },
+            'shotId': _shotIdProp,
             'scale': {
               'type': 'number',
               'description': 'Render scale 0.15..1.0 (default 0.5).',
@@ -104,7 +212,7 @@ class ParadoxCommandSchema {
         _tool(
           name: 'import_asset_from_url',
           description:
-              'Download an image or audio file from an HTTPS/HTTP URL directly onto the tablet without embedding Base64 in JSON, save to ParadoxMedia, extract audio waveform, and optionally add to the scene.',
+              'Download an image or audio file from an HTTPS/HTTP URL directly onto the tablet without embedding Base64 in JSON, save to ParadoxMedia, extract audio waveform, and optionally add to the scene or a specific Shot.',
           required: ['url', 'name'],
           properties: {
             'url': {'type': 'string'},
@@ -113,8 +221,9 @@ class ParadoxCommandSchema {
             'id': {'type': 'string'},
             'addToScene': {
               'type': 'boolean',
-              'description': 'When true, automatically adds an ImageLayer or AudioClip to the scene.',
+              'description': 'When true, automatically adds an ImageLayer or AudioClip to the scene or target shotId.',
             },
+            'shotId': _shotIdProp,
             'x': {'type': 'number'},
             'y': {'type': 'number'},
             'z': {'type': 'number'},
@@ -136,10 +245,11 @@ class ParadoxCommandSchema {
         ),
         _tool(
           name: 'add_layer',
-          description: 'Add a new 2.5D image layer with Z-depth, optional parent layer, and initial transform.',
+          description: 'Add a new 2.5D image layer (into master or target shotId) with Z-depth, optional parent layer, and initial transform.',
           required: ['name'],
           properties: {
             'id': {'type': 'string'},
+            'shotId': _shotIdProp,
             'name': {'type': 'string'},
             'assetId': {'type': 'string'},
             'proceduralPreset': {'type': 'string'},
@@ -165,6 +275,7 @@ class ParadoxCommandSchema {
           required: ['layerId'],
           properties: {
             'layerId': {'type': 'string'},
+            'shotId': _shotIdProp,
             'name': {'type': 'string'},
             'visible': {'type': 'boolean'},
             'locked': {'type': 'boolean'},
@@ -186,10 +297,11 @@ class ParadoxCommandSchema {
         ),
         _tool(
           name: 'delete_layer',
-          description: 'Remove an image layer from the scene.',
+          description: 'Remove an image layer from the scene or Shot.',
           required: ['layerId'],
           properties: {
             'layerId': {'type': 'string'},
+            'shotId': _shotIdProp,
           },
         ),
         _tool(
@@ -198,6 +310,7 @@ class ParadoxCommandSchema {
           required: ['layerId'],
           properties: {
             'layerId': {'type': 'string'},
+            'shotId': _shotIdProp,
             'parentId': {'type': 'string', 'description': 'Null or omitted to detach from parent.'},
           },
         ),
@@ -207,6 +320,7 @@ class ParadoxCommandSchema {
           required: ['layerId', 'property', 'time', 'value'],
           properties: {
             'layerId': {'type': 'string'},
+            'shotId': _shotIdProp,
             'property': {
               'type': 'string',
               'enum': ['x', 'y', 'z', 'scaleX', 'scaleY', 'rotX', 'rotY', 'rotZ', 'opacity'],
@@ -224,6 +338,7 @@ class ParadoxCommandSchema {
           required: ['layerId', 'property'],
           properties: {
             'layerId': {'type': 'string'},
+            'shotId': _shotIdProp,
             'property': {'type': 'string'},
             'time': {'type': 'number'},
             'keyframeId': {'type': 'string'},
@@ -235,6 +350,7 @@ class ParadoxCommandSchema {
           required: ['layerId', 'nodes'],
           properties: {
             'layerId': {'type': 'string'},
+            'shotId': _shotIdProp,
             'orientToPath': {'type': 'boolean'},
             'nodes': {
               'type': 'array',
@@ -257,12 +373,16 @@ class ParadoxCommandSchema {
           name: 'clear_motion_path',
           description: 'Clear the spatial motion path on a layer.',
           required: ['layerId'],
-          properties: {'layerId': {'type': 'string'}},
+          properties: {
+            'layerId': {'type': 'string'},
+            'shotId': _shotIdProp,
+          },
         ),
         _tool(
           name: 'update_camera',
-          description: 'Update 2.5D virtual camera position, zoom, focalLength, or 3D tilt/pan/roll.',
+          description: 'Update 2.5D virtual camera position, zoom, focalLength, or 3D tilt/pan/roll (master or inside shotId).',
           properties: {
+            'shotId': _shotIdProp,
             'x': {'type': 'number'},
             'y': {'type': 'number'},
             'z': {'type': 'number'},
@@ -278,6 +398,7 @@ class ParadoxCommandSchema {
           description: 'Animate any 2.5D camera property with Cubic Bézier easing.',
           required: ['property', 'time', 'value'],
           properties: {
+            'shotId': _shotIdProp,
             'property': {
               'type': 'string',
               'enum': ['x', 'y', 'z', 'zoom', 'focalLength', 'rotX', 'rotY', 'rotZ'],
@@ -289,10 +410,11 @@ class ParadoxCommandSchema {
         ),
         _tool(
           name: 'add_audio_track',
-          description: 'Add an independent audio track to the timeline.',
+          description: 'Add an independent audio track to the master timeline or inside a Shot.',
           required: ['name'],
           properties: {
             'id': {'type': 'string'},
+            'shotId': _shotIdProp,
             'name': {'type': 'string'},
             'volume': {'type': 'number'},
             'color': {'type': 'integer'},
@@ -304,6 +426,7 @@ class ParadoxCommandSchema {
           required: ['trackId'],
           properties: {
             'trackId': {'type': 'string'},
+            'shotId': _shotIdProp,
             'name': {'type': 'string'},
             'volume': {'type': 'number'},
             'muted': {'type': 'boolean'},
@@ -316,6 +439,7 @@ class ParadoxCommandSchema {
           required: ['trackId', 'assetId', 'startTime'],
           properties: {
             'trackId': {'type': 'string'},
+            'shotId': _shotIdProp,
             'assetId': {'type': 'string'},
             'name': {'type': 'string'},
             'startTime': {'type': 'number'},
@@ -331,6 +455,7 @@ class ParadoxCommandSchema {
           required: ['trackId', 'clipId'],
           properties: {
             'trackId': {'type': 'string'},
+            'shotId': _shotIdProp,
             'clipId': {'type': 'string'},
             'startTime': {'type': 'number'},
             'duration': {'type': 'number'},
@@ -346,13 +471,15 @@ class ParadoxCommandSchema {
           required: ['trackId', 'clipId'],
           properties: {
             'trackId': {'type': 'string'},
+            'shotId': _shotIdProp,
             'clipId': {'type': 'string'},
           },
         ),
         _tool(
           name: 'apply_parallax_preset',
-          description: 'AI macro: distribute layers across Z-depth and generate a smooth cinematic 2.5D camera parallax sweep.',
+          description: 'AI macro: distribute layers across Z-depth and generate a smooth cinematic 2.5D camera parallax sweep (master or target shotId).',
           properties: {
+            'shotId': _shotIdProp,
             'depthSpread': {'type': 'number', 'description': 'Total Z span (default 600).'},
             'cameraSweepX': {'type': 'number', 'description': 'Horizontal camera sweep amplitude (default 110).'},
             'cameraDollyZ': {'type': 'number', 'description': 'Camera Z dolly amplitude (default 65).'},
@@ -364,6 +491,7 @@ class ParadoxCommandSchema {
           required: ['layerId'],
           properties: {
             'layerId': {'type': 'string'},
+            'shotId': _shotIdProp,
             'radiusX': {'type': 'number'},
             'radiusY': {'type': 'number'},
             'depthWave': {'type': 'number'},

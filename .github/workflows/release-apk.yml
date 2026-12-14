@@ -49,6 +49,45 @@ jobs:
       - name: Run tests
         run: flutter test
 
+      - name: Configure Gradle Maven Central mirror
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat <<'EOF' > "$HOME/.gradle/init.d/maven-mirror.gradle"
+          def mirrorUrl = "https://maven-central.storage-download.googleapis.com/maven2"
+
+          def rewriteIfMavenCentral = { repo ->
+              if (repo instanceof MavenArtifactRepository) {
+                  def url = repo.url.toString()
+                  if (url.contains("repo.maven.apache.org/maven2") || url.contains("repo1.maven.org/maven2")) {
+                      repo.setUrl(mirrorUrl)
+                  }
+              }
+          }
+
+          gradle.beforeSettings { settings ->
+              settings.pluginManagement.repositories.all(rewriteIfMavenCentral)
+              settings.dependencyResolutionManagement.repositories.all(rewriteIfMavenCentral)
+          }
+
+          gradle.settingsEvaluated { settings ->
+              def pmRepos = settings.pluginManagement.repositories
+              if (pmRepos.isEmpty()) {
+                  pmRepos.maven { url = mirrorUrl }
+                  pmRepos.google()
+                  pmRepos.gradlePluginPortal()
+              }
+          }
+
+          gradle.allprojects { project ->
+              project.buildscript.repositories.all(rewriteIfMavenCentral)
+              try {
+                  project.repositories.all(rewriteIfMavenCentral)
+              } catch (Exception ignored) {
+                  // Safe when RepositoriesMode.FAIL_ON_PROJECT_REPOS is active
+              }
+          }
+          EOF
+
       - name: Build Android Release APK
         run: flutter build apk --release
 
